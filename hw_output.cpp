@@ -42,6 +42,11 @@
 #include "rkdisplay/drmgamma.h"
 #include "rockchip/baseparameter.h"
 
+#ifdef USE_HWC_PROXY_SERVICE
+#include "rk_hwc_proxy_client.h"
+using ::aidl::rockchip::hwc::proxy::aidl::RkHwcProxyClient;
+#endif
+
 using namespace android;
 
 #define LOG_LEVEL_ERROR 0
@@ -52,12 +57,10 @@ using namespace android;
 static int mHwcVersion = 0;
 std::map<int,DrmConnector*> mGlobalConns;
 static int dbgLevel = 3;
-#define LOG_INFO(format, ...) \
-    do {\
-        if (dbgLevel < LOG_LEVEL_INFO)\
-            break;\
-        ALOGD("%s[%d]" format, __FUNCTION__, __LINE__, ##_VA_ARGS__); \
-    } while(0)
+
+#ifdef USE_HWC_PROXY_SERVICE
+RkHwcProxyClient mClient;
+#endif
 
 /*****************************************************************************/
 
@@ -479,6 +482,10 @@ static int hw_output_init_baseparameter(BaseParameter** mBaseParmeter)
 
 static int hw_output_initialize(struct hw_output_device* dev, void* data)
 {
+#ifdef USE_HWC_PROXY_SERVICE
+    ALOGD("use hwc proxy service !!!");
+    mClient.setup();
+#endif
     hw_output_private_t* priv = (hw_output_private_t*)dev;
 
     priv->drm_ = NULL;
@@ -588,10 +595,13 @@ static int hw_output_set_gamma(struct hw_output_device* dev, int dpy, uint32_t s
     int ret = -1;
     int crtc_id = 0;
 
+#ifdef USE_HWC_PROXY_SERVICE
+    ret = mClient.setGamma(dpy, size, r, g, b);
+#else
     if (mConnector)
         crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
-
     ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, size, r, g, b);
+#endif
     if (ret < 0)
         ALOGE("fail to SetGamma %d(%s)", ret, strerror(errno));
     if(ret == 0){
@@ -602,7 +612,8 @@ static int hw_output_set_gamma(struct hw_output_device* dev, int dpy, uint32_t s
             data.lgreen[i] = g[i];
             data.lblue[i] = b[i];
         }
-        mBaseParameter->set_gamma_lut_data(mConnector->get_type(), mConnector->connector_id(), &data);
+        if(mConnector)
+            mBaseParameter->set_gamma_lut_data(mConnector->get_type(), mConnector->connector_id(), &data);
     }
     return ret;
 }
@@ -615,9 +626,13 @@ static int hw_output_set_3d_lut(struct hw_output_device* dev, int dpy, uint32_t 
     int ret = -1;
     int crtc_id = 0;
 
+#ifdef USE_HWC_PROXY_SERVICE
+    ret = mClient.set3DLut(dpy, size, r, g, b);
+#else
     if (mConnector)
         crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
     ret = DrmGamma::set_cubic_lut(priv->drm_->fd(), crtc_id, size, r, g, b);
+#endif
     if (ret < 0)
         ALOGE("fail to set 3d lut %d(%s)", ret, strerror(errno));
     if(ret == 0){
@@ -628,7 +643,8 @@ static int hw_output_set_3d_lut(struct hw_output_device* dev, int dpy, uint32_t 
             data.lgreen[i] = g[i];
             data.lblue[i] = b[i];
         }
-        mBaseParameter->set_cubic_lut_data(mConnector->get_type(), mConnector->connector_id(), &data);
+        if(mConnector)
+            mBaseParameter->set_cubic_lut_data(mConnector->get_type(), mConnector->connector_id(), &data);
     }
     return ret;
 }

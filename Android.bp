@@ -11,9 +11,32 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+bootstrap_go_package {
+    name: "soong-hw_output",
+    pkgPath: "android/soong/hw_output",
+    deps: [
+    "blueprint",
+    "blueprint-pathtools",
+    "soong",
+    "soong-android",
+    "soong-cc",
+    "soong-genrule",
+    ],
+    srcs: [
+        "Android.go",
+    ],
+    pluginFor: ["soong_build"],
+}
+
+cc_hw_output {
+   name: "cc_hw_output_defaults"
+}
 
 cc_library_shared {
     name: "hw_output.default",
+    defaults: [
+        "cc_hw_output_defaults"
+    ],
     relative_install_path: "hw",
     proprietary: true,
     header_libs: ["libhardware_headers"],
@@ -38,5 +61,12 @@ cc_library_shared {
     include_dirs: [
       "hardware/rockchip/libbaseparameter",
     ],
-    cflags: ["-Wall", "-Werror", "-Wno-sign-compare", "-Wno-format"],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wno-pointer-arith",
+        "-Wno-unused-variable",
+        "-Wno-unused-parameter",
+        "-Wno-writable-strings",
+    ],
 }

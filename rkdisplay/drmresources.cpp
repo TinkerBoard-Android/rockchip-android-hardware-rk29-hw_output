@@ -105,11 +105,14 @@ void DrmResources::ConfigurePossibleDisplays()
 
 }
 int DrmResources::Init() {
-  char path[PROPERTY_VALUE_MAX];
-  property_get("vendor.hwc.drm.device", path, "/dev/dri/card0");
-
+  //char path[PROPERTY_VALUE_MAX];
+  //property_get("vendor.hwc.drm.device", path, "/dev/dri/card0");
   /* TODO: Use drmOpenControl here instead */
-  fd_.Set(open(path, O_RDWR));
+  //fd_.Set(open(path, O_RDWR));
+  int drm_fd = drmOpen("rockchip", NULL);
+  ALOGD("drm_fd %d ", drm_fd);
+  fd_.Set(drm_fd);
+
   if (fd() < 0) {
     ALOGE("Failed to open dri- %s", strerror(-errno));
     return -ENODEV;
