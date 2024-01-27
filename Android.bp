@@ -56,6 +56,10 @@ cc_library_shared {
         "rkdisplay/drmgamma.cpp",
         "rockchip/baseparameterv2.cpp",
         "rockchip/baseparameter.cpp",
+        "rockchip/autopq.cpp",
+        "j2s/cJSON.c",
+        "j2s/j2s.c",
+        "j2s/j2s_utils.c",
         "hw_output.cpp",
     ],
     include_dirs: [

@@ -148,3 +148,94 @@ int BaseParameterV2::get_all_disp_header(struct disp_header *headers) {
         return -1;
     return mBaseParmApi->get_all_disp_header(headers);
 }
+
+int BaseParameterV2::get_csc_info(struct csc_info *csc) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->get_csc_info(csc);
+}
+
+int BaseParameterV2::set_csc_info(struct csc_info *csc) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->set_csc_info(csc);
+}
+
+int BaseParameterV2::get_dci_info(struct  dci_info *dci)    {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->get_dci_info(dci);
+}
+
+int BaseParameterV2::set_dci_info(struct  dci_info *dci)    {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->set_dci_info(dci);
+}
+
+int BaseParameterV2::get_acm_info(struct acm_info *acm) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->get_acm_info(acm);
+}
+
+int BaseParameterV2::set_acm_info(struct acm_info *acm) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->set_acm_info(acm);
+}
+
+int BaseParameterV2::get_pq_tuning_gamma(struct gamma_lut_data *data) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->get_pq_tuning_gamma(data);
+}
+
+int BaseParameterV2::set_pq_tuning_gamma(struct gamma_lut_data *data) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->set_pq_tuning_gamma(data);
+}
+
+int BaseParameterV2::get_pq_factory_info(struct pq_factory_info *info) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->get_pq_factory_info(info);
+}
+
+int BaseParameterV2::set_pq_factory_info(struct pq_factory_info *info) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->set_pq_factory_info(info);
+}
+
+int BaseParameterV2::get_pq_sharp_info(struct pq_sharp_info *info) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->get_pq_sharp_info(info);
+}
+
+int BaseParameterV2::set_pq_sharp_info(struct pq_sharp_info *info) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->set_pq_sharp_info(info);
+}
+
+int BaseParameterV2::get_aipq_info(struct aipq_info *info) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->get_aipq_info(info);
+}
+
+int BaseParameterV2::set_aipq_info(struct aipq_info *info) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->set_aipq_info(info);
+}
+
+int BaseParameterV2::get_version(unsigned short* major_version, unsigned short* minor_version) {
+    if (mBaseParmApi == nullptr)
+        return -1;
+    return mBaseParmApi->get_version(major_version, minor_version);
+}
+

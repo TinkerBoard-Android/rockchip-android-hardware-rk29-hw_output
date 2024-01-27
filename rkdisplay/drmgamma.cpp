@@ -38,8 +38,14 @@
  *       the mode has been programmed, along with possible test patterns.
  */
 #include "drmgamma.h"
+#include "math.h"
 
 namespace android {
+
+#define RKAG_GAMMA_TAB_LENGTH 1024
+#define	MAX(a, b)			    		                ( (a) > (b) ? (a) : (b) )
+#define	MIN(a, b)			    		                ( (a) < (b) ? (a) : (b) )
+#define	CLIP(x,min_v,max_v)						        MIN(MAX(x,min_v),max_v)
 
 DrmGamma::DrmGamma(){
 }
@@ -67,6 +73,78 @@ static uint32_t get_property_id(int fd, drmModeObjectProperties *props,
 	return id;
 }
 
+static int get_pow(int a) {
+	double b = 1./3;
+	int ret = (int)pow((double)a, b) + 1;
+	return ret;
+}
+
+int DrmGamma::get_cubic_lut_size(int fd, unsigned crtc_id) {
+	int cubic_lut_size = 0;
+	drmModeObjectProperties *props = drmModeObjectGetProperties(fd, crtc_id, DRM_MODE_OBJECT_CRTC);
+	for (int i = 0; i < props->count_props; i++) {
+		drmModePropertyPtr prop;
+		prop = drmModeGetProperty(fd, props->props[i]);
+		if (prop) {
+			if (strcmp(prop->name, "CUBIC_LUT_SIZE") == 0) {
+				cubic_lut_size = props->prop_values[i];
+			}
+			drmModeFreeProperty(prop);
+		}
+	}
+	drmModeFreeObjectProperties(props);
+	return cubic_lut_size;
+}
+
+int DrmGamma::convert_3d_lut_data(int src_size, int dst_size, uint16_t* src_red,
+	uint16_t* src_green, uint16_t* src_blue, uint16_t* dst_red, uint16_t* dst_green, uint16_t* dst_blue) {
+	if (src_size == dst_size) {
+		for (int i = 0; i < dst_size * dst_size * dst_size; i++) {
+			dst_red[i] = src_red[i];
+			dst_green[i] = src_green[i];
+			dst_blue[i] = src_blue[i];
+		}
+		return 0;
+	}
+
+	uint16_t pix;
+	int src_chl = 3;
+	int ds_rate = src_size / dst_size + 1;
+	int src_std0 = src_size * src_size * src_chl;
+	int src_std1 = src_size * src_chl;
+	int dst_std0 = dst_size * dst_size * src_chl;
+	int dst_std1 = dst_size * src_chl;
+	uint16_t src_lut[src_size * src_size * src_size * 3];
+	uint16_t dst_lut[dst_size * dst_size * dst_size * 3];
+	for (int i = 0; i < src_size * src_size * src_size; i++) {
+		src_lut[3 * i] = src_blue[i];
+		src_lut[3 * i + 1] = src_green[i];
+		src_lut[3 * i + 2] = src_red[i];
+	}
+
+	for (int i = 0; i < dst_size; i++) {
+		for (int j = 0; j < dst_size; j++) {
+			for (int k = 0; k < dst_size; k++) {
+				for (int c = 0; c < src_chl; c++) {
+					int ii = i * ds_rate;
+					int jj = j * ds_rate;
+					int kk = k * ds_rate;
+					pix = src_lut[ii * src_std0 + jj * src_std1 + kk * src_chl + c];
+					dst_lut[i * dst_std0 + j * dst_std1 + k * src_chl + c] = pix;
+				}
+			}
+		}
+	}
+
+	for (int i = 0; i < dst_size * dst_size * dst_size; i++) {
+		dst_blue[i] = dst_lut[3 * i];
+		dst_green[i] = dst_lut[3 * i + 1];
+		dst_red[i] = dst_lut[3 * i + 2];
+	}
+
+	return 0;
+}
+
 int DrmGamma::set_3x1d_gamma(int fd, unsigned crtc_id, uint32_t size, uint16_t* r, uint16_t* g, uint16_t* b)
 {
 	unsigned blob_id = 0;
@@ -90,27 +168,62 @@ int DrmGamma::set_3x1d_gamma(int fd, unsigned crtc_id, uint32_t size, uint16_t* 
 	return ret;
 }
 
-int DrmGamma::set_cubic_lut(int fd, unsigned crtc_id, uint32_t size, uint16_t* r, uint16_t* g, uint16_t* b)
+int DrmGamma::set_cubic_lut(int fd, unsigned crtc_id, uint32_t src_size, uint32_t* dst_size,
+	uint16_t* src_red, uint16_t* src_green, uint16_t* src_blue, uint16_t* dst_red, uint16_t* dst_green, uint16_t* dst_blue)
 {
 	unsigned blob_id = 0;
 	drmModeObjectProperties *props;
-	struct drm_color_lut cubic_lut[size];
 	int i, ret;
-	for (i = 0; i < size; i++) {
-		cubic_lut[i].red = r[i];
-		cubic_lut[i].green = g[i];
-		cubic_lut[i].blue = b[i];
-	}
+	int cubic_lut_size = src_size;
 	props = drmModeObjectGetProperties(fd, crtc_id, DRM_MODE_OBJECT_CRTC);
 	uint32_t property_id = get_property_id(fd, props, "CUBIC_LUT");
 	if(property_id == 0){
 		ALOGE("can't find CUBIC_LUT");
+		return -1;
+	}
+	for (int i = 0; i < props->count_props; i++) {
+		drmModePropertyPtr prop;
+		prop = drmModeGetProperty(fd, props->props[i]);
+		if (prop) {
+			if (strcmp(prop->name, "CUBIC_LUT_SIZE") == 0) {
+				cubic_lut_size = props->prop_values[i];
+			}
+			drmModeFreeProperty(prop);
+		}
+	}
+	*dst_size = cubic_lut_size;
+	struct drm_color_lut cubic_lut[cubic_lut_size];
+	if (cubic_lut_size <= src_size) {
+		convert_3d_lut_data(get_pow(src_size), get_pow(cubic_lut_size),
+			src_red, src_green, src_blue, dst_red, dst_green, dst_blue);
+	} else {
+		ALOGE("CUBIC_LUT SIZE ERROR");
+		return -1;
+	}
+	for (int i = 0; i < cubic_lut_size; i++) {
+		cubic_lut[i].red = dst_red[i];
+		cubic_lut[i].green = dst_green[i];
+		cubic_lut[i].blue = dst_blue[i];
 	}
 	drmModeCreatePropertyBlob(fd, cubic_lut, sizeof(cubic_lut), &blob_id);
 	ret = drmModeObjectSetProperty(fd, crtc_id, DRM_MODE_OBJECT_CRTC, property_id, blob_id);
 	drmModeDestroyPropertyBlob(fd, blob_id);
 	drmModeFreeObjectProperties(props);
 	return ret;
+}
+
+int DrmGamma::gamma_color_temp_adjust(uint16_t* r, uint16_t* g, uint16_t* b, uint32_t rgain, uint32_t ggain, uint32_t bgain)
+{
+	const unsigned short max_vl = 65535;
+	const int gain_bit = 8;
+
+	for (int i = 0; i < RKAG_GAMMA_TAB_LENGTH; i++)
+	{
+		r[i] = CLIP((r[i] * rgain + (1 << (gain_bit - 1))) >> (gain_bit), 0, max_vl);
+		g[i] = CLIP((g[i] * ggain + (1 << (gain_bit - 1))) >> (gain_bit), 0, max_vl);
+		b[i] = CLIP((b[i] * bgain + (1 << (gain_bit - 1))) >> (gain_bit), 0, max_vl);
+	}
+	return 0;
 }
 
 }

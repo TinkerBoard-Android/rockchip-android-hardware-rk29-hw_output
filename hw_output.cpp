@@ -41,6 +41,10 @@
 #include "rkdisplay/drmconnector.h"
 #include "rkdisplay/drmgamma.h"
 #include "rockchip/baseparameter.h"
+#include "rockchip/autopq.h"
+#include "j2s/j2s.h"
+#include "j2s/pq_setting_config.h"
+#include "j2s/cJSON_Utils.h"
 
 #ifdef USE_HWC_PROXY_SERVICE
 #include "rk_hwc_proxy_client.h"
@@ -53,8 +57,17 @@ using namespace android;
 #define LOG_LEVEL_WARN 1
 #define LOG_LEVEL_INFO 2
 #define LOG_LEVEL_DEBUG 3
-
+#define UN_USED(x) (void)(x)
+#define PROPERTY_PQ_MODE "persist.vendor.tvinput.rkpq.mode"
+#define PROPERTY_RKPQ_ENABLE "persist.vendor.tvinput.rkpq.enable"
+#define PROPERTY_RKPQ_TIMELINE "vendor.tvinput.rkpq.timeline"
+#define PROPERTY_TV_INPUT_HDMIIN "vendor.tvinput.rk.hdmiin"
+#define PQ_SETTING_CONFIG_JSON_PATH "/vendor/etc/pq_setting_config.json"
+#define PQ_CONFIG_PATH "/data/vendor/rkalgo/pq_config.json"
+#define AIPQ_CONFIG_PATH "/data/vendor/rkalgo/aipq_config.json"
 static int mHwcVersion = 0;
+static unsigned short mBaseparameterMajorVersion = 0;
+static unsigned short mBaseparameterMinorVersion = 0;
 std::map<int,DrmConnector*> mGlobalConns;
 static int dbgLevel = 3;
 
@@ -75,6 +88,25 @@ typedef struct hw_output_private {
     BaseParameter* mBaseParmeter;
     struct lut_info* mlut;
 }hw_output_private_t;
+
+static bcsh_cfg_type bcsh_mode[] =
+{
+     //mode     brightness  contrast    saturation     hue
+    {"DYNAMIC",   100,         101,        102,        103},
+    {"STANDARD",  200,         201,        202,        203},
+    {"MILD",      300,         301,        302,        303},
+    {"USER",      400,         401,        402,        403},
+};
+
+
+static white_balance_cfg_type white_balance_mode[] =
+{
+     //mode       rgain        ggain       bgain
+    {"COLD",      200,         201,        202},
+    {"STANDARD",  300,         301,        302},
+    {"WARM",      400,         401,        402},
+    {"USER",      500,         501,        502},
+};
 
 static int hw_output_device_open(const struct hw_module_t* module,
         const char* name, struct hw_device_t** device);
@@ -137,6 +169,17 @@ static void updateTimeline()
     property_get("vendor.hw_output.debug", property, "3");
     dbgLevel = atoi(property);
 }
+
+static void updatePQTimeline()
+{
+    std::string strTimeline;
+    char property[100];
+    int timeline = property_get_int32(PROPERTY_RKPQ_TIMELINE, 1);
+    timeline++;
+    strTimeline = std::to_string(timeline);
+    property_set(PROPERTY_RKPQ_TIMELINE, strTimeline.c_str());
+}
+
 
 DrmConnector* getValidDrmConnector(hw_output_private_t *priv, int dpy)
 {
@@ -477,7 +520,7 @@ static int hw_output_init_baseparameter(BaseParameter** mBaseParmeter)
         *mBaseParmeter = new BaseParameterV1();
         mHwcVersion = 1;
     }
-    return 0;
+	return 0;
 }
 
 static int hw_output_initialize(struct hw_output_device* dev, void* data)
@@ -494,6 +537,8 @@ static int hw_output_initialize(struct hw_output_device* dev, void* data)
     priv->mlut = NULL;
     priv->callback_data = data;
     hw_output_init_baseparameter(&priv->mBaseParmeter);
+    priv->mBaseParmeter->get_version(&mBaseparameterMajorVersion, &mBaseparameterMinorVersion);
+    ALOGD("baseparameter version: %d %d", mBaseparameterMajorVersion, mBaseparameterMinorVersion);
 
     if (priv->drm_ == NULL) {
         priv->drm_ = new DrmResources();
@@ -529,6 +574,8 @@ static int hw_output_initialize(struct hw_output_device* dev, void* data)
         }
         ALOGD("primary: %p extend: %p ", priv->primary, priv->extend);
     }
+    int ret = remove(PQ_CONFIG_PATH);
+    ALOGD("remove %s ret %d", PQ_CONFIG_PATH, ret);
 
     return 0;
 }
@@ -595,26 +642,58 @@ static int hw_output_set_gamma(struct hw_output_device* dev, int dpy, uint32_t s
     int ret = -1;
     int crtc_id = 0;
 
-#ifdef USE_HWC_PROXY_SERVICE
-    ret = mClient.setGamma(dpy, size, r, g, b);
-#else
     if (mConnector)
         crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
-    ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, size, r, g, b);
-#endif
-    if (ret < 0)
-        ALOGE("fail to SetGamma %d(%s)", ret, strerror(errno));
-    if(ret == 0){
-        struct gamma_lut_data data;
-        data.size = size;
+
+    if (mBaseparameterMajorVersion >= 2 && mBaseparameterMinorVersion >= 1) {
+        csc_info csc;
+        mBaseParameter->get_csc_info(&csc);
+        gamma_lut_data gamma;
         for(int i = 0; i< size; i++){
-            data.lred[i] = r[i];
-            data.lgreen[i] = g[i];
-            data.lblue[i] = b[i];
+           gamma.lred[i] = r[i];
+           gamma.lgreen[i] = g[i];
+           gamma.lblue[i] = b[i];
         }
-        if(mConnector)
-            mBaseParameter->set_gamma_lut_data(mConnector->get_type(), mConnector->connector_id(), &data);
+        mBaseParameter->set_pq_tuning_gamma(&gamma);
+        unsigned int rgain = 256, ggain = 256, bgain = 256;
+        if(csc.cscRGain != 0) {
+            rgain = csc.cscRGain;
+        }
+        if (csc.cscGGain != 0) {
+            ggain = csc.cscGGain;
+        }
+        if (csc.cscBGain == 0) {
+            bgain = csc.cscBGain;
+        }
+        DrmGamma::gamma_color_temp_adjust(gamma.lred, gamma.lgreen, gamma.lblue, rgain, bgain, ggain);
+#ifdef USE_HWC_PROXY_SERVICE
+        ret = mClient.setGamma(dpy, size, gamma.lred, gamma.lgreen, gamma.lblue);
+#else
+        ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, size, gamma.lred, gamma.lgreen, gamma.lblue);
+#endif
+        if(mConnector && ret == 0)
+            mBaseParameter->set_gamma_lut_data(mConnector->get_type(), mConnector->connector_id(), &gamma);
+    } else {
+#ifdef USE_HWC_PROXY_SERVICE
+        ret = mClient.setGamma(dpy, size, r, g, b);
+#else
+        ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, size, r, g, b);
+#endif
+        if (ret < 0)
+            ALOGE("fail to SetGamma %d(%s)", ret, strerror(errno));
+        if(ret == 0){
+            struct gamma_lut_data data;
+            data.size = size;
+            for(int i = 0; i< size; i++){
+                data.lred[i] = r[i];
+                data.lgreen[i] = g[i];
+                data.lblue[i] = b[i];
+            }
+            if(mConnector)
+                mBaseParameter->set_gamma_lut_data(mConnector->get_type(), mConnector->connector_id(), &data);
+        }
     }
+
     return ret;
 }
 
@@ -625,26 +704,34 @@ static int hw_output_set_3d_lut(struct hw_output_device* dev, int dpy, uint32_t 
     DrmConnector* mConnector = getValidDrmConnector(priv, dpy);
     int ret = -1;
     int crtc_id = 0;
+    uint16_t dst_red[size];
+    uint16_t dst_green[size];
+    uint16_t dst_blue[size];
+    uint32_t dst_size = 0;
+
+    if (!mConnector)
+        return -1;
+    crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
+        dst_size = DrmGamma::get_cubic_lut_size(priv->drm_->fd(), crtc_id);
+    DrmGamma::convert_3d_lut_data(size, dst_size, r, g, b, dst_red, dst_green, dst_blue);
+
 
 #ifdef USE_HWC_PROXY_SERVICE
-    ret = mClient.set3DLut(dpy, size, r, g, b);
+    ret = mClient.set3DLut(dpy, dst_size, dst_red, dst_green, dst_blue);
 #else
-    if (mConnector)
-        crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
-    ret = DrmGamma::set_cubic_lut(priv->drm_->fd(), crtc_id, size, r, g, b);
+    ret = DrmGamma::set_cubic_lut(priv->drm_->fd(), crtc_id, size, dst_red, dst_green, dst_blue);
 #endif
     if (ret < 0)
         ALOGE("fail to set 3d lut %d(%s)", ret, strerror(errno));
     if(ret == 0){
         struct cubic_lut_data data;
-        data.size = size;
-        for(int i = 0; i< size; i++){
-            data.lred[i] = r[i];
-            data.lgreen[i] = g[i];
-            data.lblue[i] = b[i];
+        data.size = dst_size;
+        for(int i = 0; i < dst_size; i++){
+            data.lred[i] = dst_red[i];
+            data.lgreen[i] = dst_green[i];
+            data.lblue[i] = dst_blue[i];
         }
-        if(mConnector)
-            mBaseParameter->set_cubic_lut_data(mConnector->get_type(), mConnector->connector_id(), &data);
+        ret = mBaseParameter->set_cubic_lut_data(mConnector->get_type(), mConnector->connector_id(), &data);
     }
     return ret;
 }
@@ -1180,6 +1267,1028 @@ static int hw_output_get_hdr_resolution_supported(struct hw_output_device *dev, 
     return found ? 0 : -1;
 }
 
+static pq_setting_config* getPQConfig(char* path) {
+    if(path == NULL) {
+        return NULL;
+    }
+    if (access(path, F_OK) != 0) {
+        return NULL;
+    }
+    size_t json_data_size = 0;
+    char * str = (char *)j2s_read_file(path, &json_data_size);
+    cJSON* base = cJSON_Parse(str);
+    cJSON* param = cJSON_GetObjectItem(base, "pq_tuning_param");
+    pq_setting_config* config = (pq_setting_config*)malloc(sizeof(pq_setting_config));
+    j2s_ctx ctx;
+    j2s_init(&ctx);
+    ctx.format_json = false;
+    int ret = j2s_json_to_struct(&ctx, param, "pq_tuning_param", &config->pq_tuning_param);
+    j2s_deinit(&ctx);
+    cJSON_Delete(base);
+    return config;
+}
+
+static int hw_output_set_sw_bcsh(struct hw_output_device* dev, int dpy, int bright, int contrast, int saturation, int hue)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    cscInfo.cscBrightness = bright;
+    cscInfo.cscContrast = contrast;
+    cscInfo.cscSaturation = saturation;
+    cscInfo.cscHue = hue;
+    ret = mBaseParameter->set_csc_info(&cscInfo);
+    updatePQTimeline();
+
+    return ret;
+}
+
+static int hw_output_set_sw_brightness(struct hw_output_device* dev, int dpy, int bright)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    cscInfo.cscBrightness = bright;
+    ret = mBaseParameter->set_csc_info(&cscInfo);
+    if (property_get_int32(PROPERTY_PQ_MODE, 0) || property_get_int32(PROPERTY_RKPQ_ENABLE, 0)) {
+        updatePQTimeline();
+    } else {
+        bright = (float)bright / 511 * 100;
+        hw_output_set_brightness(dev, 0, bright);
+    }
+    return ret;
+}
+
+static int hw_output_get_sw_brightness(struct hw_output_device* dev, int dpy, int* bright)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    *bright = cscInfo.cscBrightness;
+    return ret;
+}
+
+static int hw_output_set_sw_contrast(struct hw_output_device* dev, int dpy, int contrast)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    cscInfo.cscContrast = contrast;
+    ret = mBaseParameter->set_csc_info(&cscInfo);
+    if (property_get_int32(PROPERTY_PQ_MODE, 0) || property_get_int32(PROPERTY_RKPQ_ENABLE, 0)) {
+        updatePQTimeline();
+    } else {
+        contrast = (float)contrast / 511 * 100;
+        hw_output_set_contrast(dev, 0, contrast);
+    }
+    return ret;
+}
+
+static int hw_output_get_sw_contrast(struct hw_output_device* dev, int dpy, int* contrast)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    *contrast = cscInfo.cscContrast;
+    return ret;
+}
+
+static int hw_output_set_sw_saturation(struct hw_output_device* dev, int dpy, int saturation)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    cscInfo.cscSaturation = saturation;
+    ret = mBaseParameter->set_csc_info(&cscInfo);
+    if (property_get_int32(PROPERTY_PQ_MODE, 0) || property_get_int32(PROPERTY_RKPQ_ENABLE, 0)) {
+        updatePQTimeline();
+    } else {
+        saturation = (float)saturation / 511 * 100;
+        hw_output_set_sat(dev, 0, saturation);
+    }
+    return ret;
+}
+
+static int hw_output_get_sw_saturation(struct hw_output_device* dev, int dpy, int* saturation)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    *saturation = cscInfo.cscSaturation;
+    return ret;
+}
+
+static int hw_output_set_sw_hue(struct hw_output_device* dev, int dpy, int hue)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    cscInfo.cscHue = hue;
+    ret = mBaseParameter->set_csc_info(&cscInfo);
+    if (property_get_int32(PROPERTY_PQ_MODE, 0) || property_get_int32(PROPERTY_RKPQ_ENABLE, 0)) {
+        updatePQTimeline();
+    } else {
+        hue = (float)hue / 511 * 100;
+        hw_output_set_hue(dev, 0, hue);
+    }
+    return ret;
+}
+
+static int hw_output_get_sw_hue(struct hw_output_device* dev, int dpy, int* hue)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    *hue = cscInfo.cscHue;
+    return ret;
+}
+
+static int hw_output_set_white_balance(struct hw_output_device* dev, int dpy, int rgain, int ggain, int bgain)
+{
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    DrmConnector* mConnector = getValidDrmConnector(priv, dpy);
+    if (!mConnector) {
+        return -ENOENT;
+    }
+    gamma_lut_data gamma;
+    mBaseParameter->get_pq_tuning_gamma(&gamma);
+    int crtc_id = 0;
+    crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
+    csc_info csc;
+    DrmGamma::gamma_color_temp_adjust(gamma.lred, gamma.lgreen, gamma.lblue, rgain, ggain, bgain);
+    int ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, 1024, gamma.lred, gamma.lgreen, gamma.lblue);
+    if (ret == 0) {
+        csc_info cscInfo;
+        mBaseParameter->get_csc_info(&cscInfo);
+        cscInfo.cscRGain = rgain;
+        cscInfo.cscGGain = ggain;
+        cscInfo.cscBGain = bgain;
+        mBaseParameter->set_csc_info(&cscInfo);
+        gamma.size = 1024;
+        mBaseParameter->set_gamma_lut_data(mConnector->get_type(), mConnector->connector_id(), &gamma);
+    }
+    return ret;
+}
+
+static int hw_output_set_rgain(struct hw_output_device* dev, int dpy, int rgain)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    cscInfo.cscRGain = rgain;
+    //ret = mBaseParameter->set_csc_info(&cscInfo);
+    //updatePQTimeline();
+    ret = hw_output_set_white_balance(dev, dpy, cscInfo.cscRGain, cscInfo.cscGGain, cscInfo.cscBGain);
+    return ret;
+}
+
+static int hw_output_get_rgain(struct hw_output_device* dev, int dpy, int* rgain)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    *rgain = cscInfo.cscRGain;
+    return ret;
+}
+
+static int hw_output_set_ggain(struct hw_output_device* dev, int dpy, int ggain)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    cscInfo.cscGGain = ggain;
+    //ret = mBaseParameter->set_csc_info(&cscInfo);
+    //updatePQTimeline();
+    ret = hw_output_set_white_balance(dev, dpy, cscInfo.cscRGain, cscInfo.cscGGain, cscInfo.cscBGain);
+    return ret;
+}
+
+static int hw_output_get_ggain(struct hw_output_device* dev, int dpy, int* ggain)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    *ggain = cscInfo.cscGGain;
+    return ret;
+}
+
+static int hw_output_set_bgain(struct hw_output_device* dev, int dpy, int bgain)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    cscInfo.cscBGain = bgain;
+    //ret = mBaseParameter->set_csc_info(&cscInfo);
+    //updatePQTimeline();
+    ret = hw_output_set_white_balance(dev, dpy, cscInfo.cscRGain, cscInfo.cscGGain, cscInfo.cscBGain);
+    return ret;
+}
+
+static int hw_output_get_bgain(struct hw_output_device* dev, int dpy, int* bgain)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    *bgain = cscInfo.cscBGain;
+    return ret;
+}
+
+static int hw_output_set_csc_enable(struct hw_output_device* dev, bool enable)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    cscInfo.cscEnable = enable;
+    ret = mBaseParameter->set_csc_info(&cscInfo);
+    updatePQTimeline();
+    return ret;
+}
+
+static int hw_output_set_dci_enable(struct hw_output_device* dev, bool enable)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    dci_info dciInfo;
+    ret = mBaseParameter->get_dci_info(&dciInfo);
+    dciInfo.dciEnable = enable;
+    ret = mBaseParameter->set_dci_info(&dciInfo);
+    updatePQTimeline();
+    return ret;
+}
+
+static int hw_output_set_acm_enable(struct hw_output_device* dev, bool enable)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    acm_info acmInfo;
+    ret = mBaseParameter->get_acm_info(&acmInfo);
+    acmInfo.acmEnable = enable;
+    ret = mBaseParameter->set_acm_info(&acmInfo);
+    updatePQTimeline();
+    return ret;
+}
+
+static int hw_output_set_sharp_enable(struct hw_output_device* dev, bool enable)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_sharp_info sharpInfo;
+    ret = mBaseParameter->get_pq_sharp_info(&sharpInfo);
+    sharpInfo.sharpEnable = enable;
+    ret = mBaseParameter->set_pq_sharp_info(&sharpInfo);
+    updatePQTimeline();
+    return ret;
+}
+
+static int hw_output_set_pq_enable(struct hw_output_device* dev, bool enable)
+{
+    UN_USED(dev);
+    int hdmiin = property_get_int32(PROPERTY_TV_INPUT_HDMIIN, 0);
+    if (enable) {
+        if(hdmiin)
+            property_set(PROPERTY_PQ_MODE, "0");
+        else
+            property_set(PROPERTY_PQ_MODE, "1");
+       property_set(PROPERTY_RKPQ_ENABLE, "1");
+    } else {
+       property_set(PROPERTY_PQ_MODE, "0");
+       property_set(PROPERTY_RKPQ_ENABLE, "0");
+    }
+    return 0;
+}
+
+static int hw_output_get_pq_enable(struct hw_output_device* dev)
+{
+    UN_USED(dev);
+    int ret = 0;
+    int hdmiin = property_get_int32(PROPERTY_TV_INPUT_HDMIIN, 0);
+    if (hdmiin) {
+        property_get_int32(PROPERTY_RKPQ_ENABLE, 0);
+    } else {
+        property_get_int32(PROPERTY_PQ_MODE, 0);
+    }
+    return ret;
+}
+
+static int hw_output_get_acm_enable(struct hw_output_device* dev)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    acm_info acmInfo;
+    ret = mBaseParameter->get_acm_info(&acmInfo);
+    if (ret == 0) {
+        ret = acmInfo.acmEnable;
+    } else {
+        ret = 0;
+    }
+    return ret;
+}
+
+static int hw_output_get_dci_enable(struct hw_output_device* dev)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    dci_info dciInfo;
+    ret = mBaseParameter->get_dci_info(&dciInfo);
+    if (ret == 0) {
+        ret = dciInfo.dciEnable;
+    } else {
+        ret = 0;
+    }
+    return ret;
+}
+
+static int hw_output_get_sharp_enable(struct hw_output_device* dev)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_sharp_info sharpInfo;
+    ret = mBaseParameter->get_pq_sharp_info(&sharpInfo);
+    if (ret == 0) {
+        ret = sharpInfo.sharpEnable;
+    } else {
+        ret = 0;
+    }
+    return ret;
+}
+
+static int hw_output_set_bcsh_mode(struct hw_output_device* dev, int dpy, int index)
+{
+    UN_USED(dpy);
+    int mode_size = sizeof(bcsh_mode)/sizeof(bcsh_mode[0]);
+    ALOGD("mode size %d ", mode_size);
+    if(index < 0 || index >= mode_size) {
+        return -1;
+    }
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_factory_info info;
+    csc_info csc;
+    mBaseParameter->get_pq_factory_info(&info);
+    mBaseParameter->get_csc_info(&csc);
+    unsigned int brightness, contrast, saturation, hue;
+    if(info.bcsh[index].brightness == 0 && info.bcsh[index].contrast == 0 && info.bcsh[index].saturation == 0 && info.bcsh[index].hue == 0) {
+        brightness = bcsh_mode[index].brightness;
+        contrast = bcsh_mode[index].contrast;
+        saturation = bcsh_mode[index].saturation;
+        hue = bcsh_mode[index].hue;
+    } else {
+        brightness = info.bcsh[index].brightness;
+        contrast = info.bcsh[index].contrast;
+        saturation = info.bcsh[index].saturation;
+        hue = info.bcsh[index].hue;
+   }
+
+    int pq_enable = property_get_int32(PROPERTY_PQ_MODE, 0);
+    if (!pq_enable) {
+        csc.cscBrightness = brightness;
+        csc.cscContrast = contrast;
+        csc.cscSaturation = saturation;
+        csc.cscHue = hue;
+        mBaseParameter->set_csc_info(&csc);
+        brightness = (float)brightness / 511 * 100;
+        contrast = (float)contrast / 511 * 100;
+        saturation = (float)saturation / 511 * 100;
+        hue = (float)hue / 511 * 100;
+        hw_output_set_brightness(dev, 0, brightness);
+        hw_output_set_contrast(dev, 0, contrast);
+        hw_output_set_sat(dev, 0, saturation);
+        hw_output_set_hue(dev, 0, hue);
+    } else {
+        hw_output_set_sw_bcsh(dev, 0, brightness, contrast, saturation, hue);
+    }
+    info.cur_bcsh_index = index;
+    mBaseParameter->set_pq_factory_info(&info);
+    return 0;
+}
+
+static int hw_output_set_white_balance_mode(struct hw_output_device* dev, int dpy, int index)
+{
+    int mode_size = sizeof(white_balance_mode)/sizeof(white_balance_mode[0]);
+    ALOGE("mode size %d ", mode_size);
+    if(index < 0 || index >= mode_size) {
+        return -1;
+    }
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    DrmConnector* mConnector = getValidDrmConnector(priv, dpy);
+    white_balance_data wb_data;
+    pq_factory_info info;
+    gamma_lut_data gamma;
+    AutoPQ::get_auto_white_balance(index, &wb_data);
+    mBaseParameter->get_pq_factory_info(&info);
+    mBaseParameter->get_pq_tuning_gamma(&gamma);
+    unsigned int rgain, ggain, bgain;
+    if(wb_data.rgain != 0 && wb_data.ggain != 0 && wb_data.bgain != 0) {
+        rgain = wb_data.rgain;
+        ggain = wb_data.ggain;
+        bgain = wb_data.bgain;
+    } else if(info.white_balance[index].rgain != 0 && info.white_balance[index].ggain != 0 && info.white_balance[index].bgain != 0) {
+        rgain = info.white_balance[index].rgain;
+        ggain = info.white_balance[index].ggain;
+        bgain = info.white_balance[index].bgain;
+    } else {
+        rgain = white_balance_mode[index].rgain;
+        ggain = white_balance_mode[index].ggain;
+        bgain = white_balance_mode[index].bgain;
+    }
+
+    int crtc_id = 0;
+    if (mConnector)
+        crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
+    csc_info csc;
+    mBaseParameter->get_csc_info(&csc);
+    csc.cscRGain = rgain;
+    csc.cscGGain = ggain;
+    csc.cscBGain = bgain;
+    mBaseParameter->set_csc_info(&csc);
+    DrmGamma::gamma_color_temp_adjust(gamma.lred, gamma.lgreen, gamma.lblue, rgain, ggain, bgain);
+    int ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, 1024, gamma.lred, gamma.lgreen, gamma.lblue);
+    gamma.size = 1024;
+    mBaseParameter->set_gamma_lut_data(mConnector->get_type(), mConnector->connector_id(), &gamma);
+    info.cur_white_balance_index = index;
+    mBaseParameter->set_pq_factory_info(&info);
+    return ret;
+}
+
+static int hw_output_set_acm_mode(struct hw_output_device* dev, int dpy, int index)
+{
+    UN_USED(dpy);
+    pq_setting_config* config = getPQConfig(PQ_SETTING_CONFIG_JSON_PATH);
+    if(config) {
+        acm_info info;
+        acm acm_data = config->pq_tuning_param.acm[index];
+        info.acmEnable = acm_data.acmEnable;
+        for (int i = 0; i< 65; i++) {
+            info.acmTableDeltaYbyH[i] = acm_data.acmTableDeltaYbyH[i];
+        }
+        for (int i = 0; i< 65; i++) {
+            info.acmTableDeltaHbyH[i] = acm_data.acmTableDeltaHbyH[i];
+        }
+        for (int i = 0; i< 65; i++) {
+            info.acmTableDeltaSbyH[i] = acm_data.acmTableDeltaSbyH[i];
+        }
+        for (int i = 0; i< 9 * 65; i++) {
+            info.acmTableGainYbyY[i] = acm_data.acmTableGainYbyY[i];
+        }
+        for (int i = 0; i< 9 * 65; i++) {
+            info.acmTableGainHbyY[i] = acm_data.acmTableGainHbyY[i];
+        }
+        for (int i = 0; i< 9 * 65; i++) {
+            info.acmTableGainSbyY[i] = acm_data.acmTableGainSbyY[i];
+        }
+        for (int i = 0; i< 13 * 65; i++) {
+            info.acmTableGainYbyS[i] = acm_data.acmTableGainYbyS[i];
+        }
+        for (int i = 0; i< 13 * 65; i++) {
+            info.acmTableGainHbyS[i] = acm_data.acmTableGainHbyS[i];
+        }
+        for (int i = 0; i< 13 * 65; i++) {
+            info.acmTableGainSbyS[i] = acm_data.acmTableGainSbyS[i];
+        }
+        info.lumGain = acm_data.lumGain;
+        info.satGain = acm_data.satGain;
+        info.hueGain = acm_data.hueGain;
+        hw_output_private_t* priv = (hw_output_private_t*)dev;
+        BaseParameter* mBaseParameter = priv->mBaseParmeter;
+        mBaseParameter->set_acm_info(&info);
+        pq_factory_info factory_info;
+        mBaseParameter->get_pq_factory_info(&factory_info);
+        factory_info.cur_acm_index = index;
+        mBaseParameter->set_pq_factory_info(&factory_info);
+        updatePQTimeline();
+        free(config);
+    }
+
+    return 0;
+}
+
+static int hw_output_set_dci_mode(struct hw_output_device* dev, int dpy, int index)
+{
+    UN_USED(dpy);
+    pq_setting_config* config = getPQConfig(PQ_SETTING_CONFIG_JSON_PATH);
+    if(config) {
+        dci_info info;
+        dci dci_data = config->pq_tuning_param.dci[index];
+        info.dciEnable = dci_data.dciEnable;
+        for (int i = 0; i< 33; i++) {
+            info.dciWgtCoef_low[i] = dci_data.dciWgtCoef_low[i];
+        }
+        for (int i = 0; i< 33; i++) {
+            info.dciWgtCoef_mid[i] = dci_data.dciWgtCoef_mid[i];
+        }
+        for (int i = 0; i< 33; i++) {
+            info.dciWgtCoef_high[i] = dci_data.dciWgtCoef_high[i];
+        }
+        for (int i = 0; i< 32; i++) {
+            info.dciWeight_low[i] = dci_data.dciWeight_low[i];
+        }
+        for (int i = 0; i< 32; i++) {
+            info.dciWeight_mid[i] = dci_data.dciWeight_mid[i];
+        }
+        for (int i = 0; i< 32; i++) {
+            info.dciWeight_high[i] = dci_data.dciWeight_high[i];
+        }
+        hw_output_private_t* priv = (hw_output_private_t*)dev;
+        BaseParameter* mBaseParameter = priv->mBaseParmeter;
+        mBaseParameter->set_dci_info(&info);
+        pq_factory_info factory_info;
+        mBaseParameter->get_pq_factory_info(&factory_info);
+        factory_info.cur_dci_index = index;
+        mBaseParameter->set_pq_factory_info(&factory_info);
+        updatePQTimeline();
+        free(config);
+   }
+
+    return 0;
+}
+
+static int hw_output_set_sharp_mode(struct hw_output_device* dev, int dpy, int index)
+{
+    UN_USED(dpy);
+    pq_setting_config* config = getPQConfig(PQ_SETTING_CONFIG_JSON_PATH);
+    if(config) {
+        pq_sharp_info info;
+        sharp sharp_data = config->pq_tuning_param.sharp[index];
+        info.sharpEnable = sharp_data.sharpEnable;
+        info.sharpPeakingGain = sharp_data.sharpPeakingGain;
+        info.sharpEnableShootCtrl = sharp_data.sharpEnableShootCtrl;
+        info.sharpShootCtrlOver = sharp_data.sharpShootCtrlOver;
+        info.sharpShootCtrlUnder = sharp_data.sharpShootCtrlUnder;
+        info.sharpEnableCoringCtrl = sharp_data.sharpEnableCoringCtrl;
+        info.sharpCoringCtrlRatio[0] = sharp_data.sharpCoringCtrlRatio0;
+        info.sharpCoringCtrlRatio[1] = sharp_data.sharpCoringCtrlRatio1;
+        info.sharpCoringCtrlRatio[2] = sharp_data.sharpCoringCtrlRatio2;
+        info.sharpCoringCtrlRatio[3] = sharp_data.sharpCoringCtrlRatio3;
+        info.sharpCoringCtrlZero[0] = sharp_data.sharpCoringCtrlZero0;
+        info.sharpCoringCtrlZero[1] = sharp_data.sharpCoringCtrlZero1;
+        info.sharpCoringCtrlZero[2] = sharp_data.sharpCoringCtrlZero2;
+        info.sharpCoringCtrlZero[3] = sharp_data.sharpCoringCtrlZero3;
+        info.sharpCoringCtrlThrd[0] = sharp_data.sharpCoringCtrlThrd0;
+        info.sharpCoringCtrlThrd[1] = sharp_data.sharpCoringCtrlThrd1;
+        info.sharpCoringCtrlThrd[2] = sharp_data.sharpCoringCtrlThrd2;
+        info.sharpCoringCtrlThrd[3] = sharp_data.sharpCoringCtrlThrd3;
+        info.sharpEnableGainCtrl = sharp_data.sharpEnableGainCtrl;
+        info.sharpGainCtrlPos[0] = sharp_data.sharpGainCtrlPos0;
+        info.sharpGainCtrlPos[1] = sharp_data.sharpGainCtrlPos1;
+        info.sharpGainCtrlPos[2] = sharp_data.sharpGainCtrlPos2;
+        info.sharpGainCtrlPos[3] = sharp_data.sharpGainCtrlPos3;
+        info.sharpEnableLimitCtrl = sharp_data.sharpEnableLimitCtrl;
+        info.sharpLimitCtrlPos0[0] = sharp_data.sharpLimitCtrlPos00;
+        info.sharpLimitCtrlPos0[1] = sharp_data.sharpLimitCtrlPos01;
+        info.sharpLimitCtrlPos0[2] = sharp_data.sharpLimitCtrlPos02;
+        info.sharpLimitCtrlPos0[3] = sharp_data.sharpLimitCtrlPos03;
+        info.sharpLimitCtrlPos1[0] = sharp_data.sharpLimitCtrlPos10;
+        info.sharpLimitCtrlPos1[1] = sharp_data.sharpLimitCtrlPos11;
+        info.sharpLimitCtrlPos1[2] = sharp_data.sharpLimitCtrlPos12;
+        info.sharpLimitCtrlPos1[3] = sharp_data.sharpLimitCtrlPos13;
+        info.sharpLimitCtrlBndPos[0] = sharp_data.sharpLimitCtrlBndPos0;
+        info.sharpLimitCtrlBndPos[1] = sharp_data.sharpLimitCtrlBndPos1;
+        info.sharpLimitCtrlBndPos[2] = sharp_data.sharpLimitCtrlBndPos2;
+        info.sharpLimitCtrlBndPos[3] = sharp_data.sharpLimitCtrlBndPos3;
+        info.sharpLimitCtrlRatio[0] = sharp_data.sharpLimitCtrlRatio0;
+        info.sharpLimitCtrlRatio[1] = sharp_data.sharpLimitCtrlRatio1;
+        info.sharpLimitCtrlRatio[2] = sharp_data.sharpLimitCtrlRatio2;
+        info.sharpLimitCtrlRatio[3] = sharp_data.sharpLimitCtrlRatio3;
+        info.cur_sharp_index = index;
+        hw_output_private_t* priv = (hw_output_private_t*)dev;
+        BaseParameter* mBaseParameter = priv->mBaseParmeter;
+        mBaseParameter->set_pq_sharp_info(&info);
+        updatePQTimeline();
+        free(config);
+   }
+
+    return 0;
+}
+
+static int hw_output_set_gamma_mode(struct hw_output_device* dev, int dpy, int index)
+{
+    UN_USED(dpy);
+    gamma_lut_data gamma;
+    AutoPQ::get_auto_gamma(index, &gamma);
+    pq_setting_config* config = getPQConfig(PQ_SETTING_CONFIG_JSON_PATH);
+    if(gamma.size != 1024) {
+        if (!config) {
+            return -EPERM;
+        }
+        for (int i =0; i< 1024; i++) {
+            gamma.lred[i] = config->pq_tuning_param.gamma[index].gammaTab_R[i];
+            gamma.lgreen[i] = config->pq_tuning_param.gamma[index].gammaTab_G[i];
+            gamma.lblue[i] = config->pq_tuning_param.gamma[index].gammaTab_B[i];
+        }
+    }
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info csc;
+    mBaseParameter->get_csc_info(&csc);
+    DrmConnector* mConnector = getValidDrmConnector(priv, dpy);
+    int crtc_id = 0;
+    if (mConnector)
+        crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
+    mBaseParameter->set_pq_tuning_gamma(&gamma);
+    DrmGamma::gamma_color_temp_adjust(gamma.lred, gamma.lgreen, gamma.lblue, csc.cscRGain, csc.cscGGain, csc.cscBGain);
+    int ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, 1024, gamma.lred, gamma.lgreen, gamma.lblue);
+    mBaseParameter->set_gamma_lut_data(mConnector->get_type(), mConnector->connector_id(), &gamma);
+    pq_factory_info info;
+    mBaseParameter->get_pq_factory_info(&info);
+    info.cur_gamma_index = index;
+    mBaseParameter->set_pq_factory_info(&info);
+    free(config);
+    return 0;
+}
+
+static int hw_output_set_3d_lut_mode(struct hw_output_device* dev, int dpy, int index)
+{
+    UN_USED(dpy);
+    cubic_lut_data cublic;
+    AutoPQ::get_auto_3d_lut(index, &cublic);
+    if (cublic.size != 4913) {
+        return -EPERM;
+    }
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    hw_output_set_3d_lut(dev, dpy, 4913, cublic.lred, cublic.lgreen, cublic.lblue);
+    pq_factory_info info;
+    mBaseParameter->get_pq_factory_info(&info);
+    info.cur_cubic_index = index;
+    mBaseParameter->set_pq_factory_info(&info);
+    return 0;
+}
+
+static int hw_output_get_bcsh_mode(struct hw_output_device* dev, int dpy, int* index)
+{
+    UN_USED(dpy);
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_factory_info info;
+    mBaseParameter->get_pq_factory_info(&info);
+    *index = info.cur_bcsh_index;
+    return 0;
+}
+
+static int hw_output_get_white_balance_mode(struct hw_output_device* dev, int dpy, int* index)
+{
+    UN_USED(dpy);
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_factory_info info;
+    mBaseParameter->get_pq_factory_info(&info);
+    *index = info.cur_white_balance_index;
+    return 0;
+}
+
+static int hw_output_get_acm_mode(struct hw_output_device* dev, int dpy, int* index)
+{
+    UN_USED(dpy);
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_factory_info info;
+    mBaseParameter->get_pq_factory_info(&info);
+    *index = info.cur_acm_index;
+    return 0;
+}
+
+static int hw_output_get_dci_mode(struct hw_output_device* dev, int dpy, int* index)
+{
+    UN_USED(dpy);
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_factory_info info;
+    mBaseParameter->get_pq_factory_info(&info);
+    *index = info.cur_dci_index;
+    return 0;
+}
+
+static int hw_output_get_sharp_mode(struct hw_output_device* dev, int dpy, int* index)
+{
+    UN_USED(dpy);
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_sharp_info info;
+    mBaseParameter->get_pq_sharp_info(&info);
+    *index = info.cur_sharp_index;
+    return 0;
+}
+
+static int hw_output_get_gamma_mode(struct hw_output_device* dev, int dpy, int* index)
+{
+    UN_USED(dpy);
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_factory_info info;
+    mBaseParameter->get_pq_factory_info(&info);
+    *index = info.cur_gamma_index;
+    return 0;
+}
+
+static int hw_output_get_3d_lut_mode(struct hw_output_device* dev, int dpy, int* index)
+{
+    UN_USED(dpy);
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_factory_info info;
+    mBaseParameter->get_pq_factory_info(&info);
+    *index = info.cur_cubic_index;
+    return 0;
+}
+
+static int hw_output_get_preset_bcsh(struct hw_output_device* dev, int dpy, int path,
+    int index, uint32_t* brightness, uint32_t* contrast, uint32_t* saturation, uint32_t* hue)
+{
+    UN_USED(dpy);
+    if(path != PATH_BASEPARAMETER) {
+        return -EPERM;
+    }
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_factory_info info;
+    mBaseParameter->get_pq_factory_info(&info);
+    *brightness = info.bcsh[index].brightness;
+    *contrast = info.bcsh[index].contrast;
+    *saturation = info.bcsh[index].saturation;
+    *hue = info.bcsh[index].hue;
+
+    return 0;
+}
+
+static int hw_output_set_preset_bcsh(struct hw_output_device* dev, int dpy, int path,
+    int index, uint32_t brightness, uint32_t contrast, uint32_t saturation, uint32_t hue)
+{
+    UN_USED(dpy);
+    if(path != PATH_BASEPARAMETER) {
+        return -EPERM;
+    }
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_factory_info info;
+    mBaseParameter->get_pq_factory_info(&info);
+    info.bcsh[index].brightness = brightness;
+    info.bcsh[index].contrast = contrast;
+    info.bcsh[index].saturation = saturation;
+    info.bcsh[index].hue = hue;
+    mBaseParameter->set_pq_factory_info(&info);
+    return 0;
+}
+
+static int hw_output_get_preset_white_balance(struct hw_output_device* dev, int dpy, int path,
+    int index, uint32_t* rgain, uint32_t* ggain, uint32_t* bgain)
+{
+    UN_USED(dpy);
+    if(path != PATH_BASEPARAMETER && path != PATH_AUTOPQ) {
+        return -EPERM;
+    }
+    if (path == PATH_BASEPARAMETER) {
+        hw_output_private_t* priv = (hw_output_private_t*)dev;
+        BaseParameter* mBaseParameter = priv->mBaseParmeter;
+        pq_factory_info info;
+        mBaseParameter->get_pq_factory_info(&info);
+        *rgain = info.white_balance[index].rgain;
+        *ggain = info.white_balance[index].ggain;
+        *bgain = info.white_balance[index].bgain;
+    } else {
+        white_balance_data data;
+        AutoPQ::get_auto_white_balance(index, &data);
+        *rgain = data.rgain;
+        *ggain = data.ggain;
+        *bgain = data.bgain;
+    }
+
+    return 0;
+}
+
+static int hw_output_set_preset_white_balance(struct hw_output_device* dev, int dpy, int path,
+    int index, uint32_t rgain, uint32_t ggain, uint32_t bgain)
+{
+    UN_USED(dpy);
+    if(path != PATH_BASEPARAMETER && path != PATH_AUTOPQ) {
+        return -EPERM;
+    }
+    if (path == PATH_BASEPARAMETER) {
+        hw_output_private_t* priv = (hw_output_private_t*)dev;
+        BaseParameter* mBaseParameter = priv->mBaseParmeter;
+        pq_factory_info info;
+        mBaseParameter->get_pq_factory_info(&info);
+        info.white_balance[index].rgain = rgain;
+        info.white_balance[index].ggain = ggain;
+        info.white_balance[index].bgain = bgain;
+         mBaseParameter->set_pq_factory_info(&info);
+    } else {
+        white_balance_data data;
+        data.rgain = rgain;
+        data.ggain = ggain;
+        data.bgain = bgain;
+        AutoPQ::set_auto_white_balance(index, &data);
+    }
+
+    return 0;
+}
+
+static int hw_output_get_preset_gamma(struct hw_output_device* dev, int dpy, int path, int index,
+    uint32_t* size, uint16_t* r, uint16_t* g, uint16_t* b)
+{
+    UN_USED(dpy);
+    if(path != PATH_AUTOPQ) {
+        return -EPERM;
+    }
+    gamma_lut_data gamma;
+    AutoPQ::get_auto_gamma(index, &gamma);
+    for (int i =0; i < gamma.size; i++) {
+        r[i] = gamma.lred[i];
+        g[i] = gamma.lgreen[i];
+        b[i] = gamma.lblue[i];
+    }
+    *size = gamma.size;
+    return 0;
+}
+
+static int hw_output_set_preset_gamma(struct hw_output_device* dev, int dpy, int path, int index,
+    uint32_t size, uint16_t* r, uint16_t* g, uint16_t* b)
+{
+    UN_USED(dev);
+    UN_USED(dpy);
+    if(path != PATH_AUTOPQ) {
+        return -EPERM;
+    }
+    gamma_lut_data gamma;
+    for(int i = 0; i< size; i++){
+        gamma.lred[i] = r[i];
+        gamma.lgreen[i] = g[i];
+        gamma.lblue[i] = b[i];
+    }
+    gamma.size = size;
+    AutoPQ::set_auto_gamma(index, &gamma);
+    return 0;
+}
+
+static int hw_output_get_preset_3d_lut(struct hw_output_device* dev, int dpy, int path, int index,
+    uint32_t* size, uint16_t* r, uint16_t* g, uint16_t* b)
+{
+    UN_USED(dpy);
+    if(path != PATH_AUTOPQ) {
+        return -EPERM;
+    }
+    cubic_lut_data cubic;
+    AutoPQ::get_auto_3d_lut(index, &cubic);
+    for (int i =0; i < cubic.size; i++) {
+        r[i] = cubic.lred[i];
+        g[i] = cubic.lgreen[i];
+        b[i] = cubic.lblue[i];
+    }
+    *size = cubic.size;
+    return 0;
+}
+
+static int hw_output_set_preset_3d_lut(struct hw_output_device* dev, int dpy, int path, int index,
+    uint32_t size, uint16_t* r, uint16_t* g, uint16_t* b)
+{
+    UN_USED(dev);
+    UN_USED(dpy);
+    if(path != PATH_AUTOPQ) {
+       return -EPERM;
+    }
+    cubic_lut_data cubic;
+    for(int i = 0; i< size; i++){
+        cubic.lred[i] = r[i];
+        cubic.lgreen[i] = g[i];
+        cubic.lblue[i] = b[i];
+    }
+    cubic.size = size;
+    AutoPQ::set_auto_3d_lut(index, &cubic);
+    return 0;
+}
+
+uint16_t format_3d_lut_data(uint16_t in) {
+	return in * 4;
+}
+
+static int hw_output_set_3d_lut_path(struct hw_output_device* dev,
+    int dpy, const char* path) {
+    UN_USED(dev);
+    UN_USED(dpy);
+    int b, g, r;
+    int index = 0;
+    uint16_t red[17 * 17 * 17];
+    uint16_t green[17 * 17 * 17];
+    uint16_t blue[17 * 17 * 17];
+    FILE *fp = NULL;
+    char buf[30];
+    fp = fopen(path, "r");
+    if (fp == NULL) {
+        ALOGE("hw_output_set_3d_lut_path open path fail");
+        return -1;
+    }
+    while(!feof(fp) && index < 17 * 17 * 17)
+    {
+        char* p = fgets(buf, sizeof(buf), fp);
+        if (p != NULL) {
+            sscanf(buf, "%d,%d,%d", &b, &g, &r);
+            red[index] = format_3d_lut_data(r);
+            green[index] = format_3d_lut_data(g);
+            blue[index] = format_3d_lut_data(b);
+            index++;
+        }
+    }
+    if(17 * 17 * 17 == index) {
+        hw_output_set_3d_lut(dev, dpy, index, red, green, blue);
+    }
+    if (fp != NULL) {
+        fclose(fp);
+    }
+    return 0;
+}
+
+static int hw_output_set_sharp_peaking_gain(struct hw_output_device* dev, int dpy, int value)
+{
+    UN_USED(dpy);
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_sharp_info info;
+    mBaseParameter->get_pq_sharp_info(&info);
+    info.sharpPeakingGain = value;
+    mBaseParameter->set_pq_sharp_info(&info);
+    updatePQTimeline();
+
+    return 0;
+}
+
+static int hw_output_get_sharp_peaking_gain(struct hw_output_device* dev, int dpy, int* value)
+{
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    pq_sharp_info info;
+    mBaseParameter->get_pq_sharp_info(&info);
+    *value = info.sharpPeakingGain;
+
+    return 0;
+}
+
+static int hw_output_set_aipq_enable(struct hw_output_device* dev, bool aisd, bool aisr)
+{
+    int ret = 0;
+    bool enable = aisd || aisr;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    acm_info acmInfo;
+    ret = mBaseParameter->get_acm_info(&acmInfo);
+    acmInfo.acmEnable = enable;
+    ret = mBaseParameter->set_acm_info(&acmInfo);
+    dci_info dciInfo;
+    ret = mBaseParameter->get_dci_info(&dciInfo);
+    dciInfo.dciEnable = enable;
+    ret = mBaseParameter->set_dci_info(&dciInfo);
+    pq_sharp_info sharpInfo;
+    ret = mBaseParameter->get_pq_sharp_info(&sharpInfo);
+    sharpInfo.sharpEnable = enable;
+    ret = mBaseParameter->set_pq_sharp_info(&sharpInfo);
+    aipq_info aipq;
+    ret = mBaseParameter->get_aipq_info(&aipq);
+    aipq.aiSDEnable = aisd;
+    aipq.aiSREnable = aisr;
+    ret = mBaseParameter->set_aipq_info(&aipq);
+    updatePQTimeline();
+    ret = hw_output_set_pq_enable(dev, enable);
+    return ret;
+}
+
 static int hw_output_device_open(const struct hw_module_t* module,
         const char* name, struct hw_device_t** device)
 {
@@ -1226,6 +2335,56 @@ static int hw_output_device_open(const struct hw_module_t* module,
         dev->device.getModeState = hw_output_get_mode_state;
         dev->device.setModeState = hw_output_set_mode_state;
         dev->device.getHdrResolutionSupported = hw_output_get_hdr_resolution_supported;
+        dev->device.setSWBrightness = hw_output_set_sw_brightness;
+        dev->device.getSWBrightness = hw_output_get_sw_brightness;
+        dev->device.setSWContrast = hw_output_set_sw_contrast;
+        dev->device.getSWContrast = hw_output_get_sw_contrast;
+        dev->device.setSWSaturation = hw_output_set_sw_saturation;
+        dev->device.getSWSaturation = hw_output_get_sw_saturation;
+        dev->device.setSWHue = hw_output_set_sw_hue;
+        dev->device.getSWHue = hw_output_get_sw_hue;
+        dev->device.setRGain = hw_output_set_rgain;
+        dev->device.getRGain = hw_output_get_rgain;
+        dev->device.setGGain = hw_output_set_ggain;
+        dev->device.getGGain = hw_output_get_ggain;
+        dev->device.setBGain = hw_output_set_bgain;
+        dev->device.getBGain = hw_output_get_bgain;
+        dev->device.setCscEnable = hw_output_set_csc_enable;
+        dev->device.setDciEnable = hw_output_set_dci_enable;
+        dev->device.setAcmEnable = hw_output_set_acm_enable;
+        dev->device.setPqEnable = hw_output_set_pq_enable;
+        dev->device.setBCSHMode = hw_output_set_bcsh_mode;
+        dev->device.setWhiteBalanceMode = hw_output_set_white_balance_mode;
+        dev->device.setAcmMode = hw_output_set_acm_mode;
+        dev->device.setDciMode = hw_output_set_dci_mode;
+        dev->device.setGammaMode = hw_output_set_gamma_mode;
+        dev->device.set3DLutMode = hw_output_set_3d_lut_mode;
+        dev->device.getBCSHMode = hw_output_get_bcsh_mode;
+        dev->device.getWhiteBalanceMode = hw_output_get_white_balance_mode;
+        dev->device.getAcmMode = hw_output_get_acm_mode;
+        dev->device.getDciMode = hw_output_get_dci_mode;
+        dev->device.getGammaMode = hw_output_get_gamma_mode;
+        dev->device.get3DLutMode = hw_output_get_3d_lut_mode;
+        dev->device.setPresetBcsh = hw_output_set_preset_bcsh;
+        dev->device.getPresetBcsh = hw_output_get_preset_bcsh;
+        dev->device.setPresetWhiteBalance = hw_output_set_preset_white_balance;
+        dev->device.getPresetWhiteBalance = hw_output_get_preset_white_balance;
+        dev->device.setPresetGamma = hw_output_set_preset_gamma;
+        dev->device.getPresetGamma = hw_output_get_preset_gamma;
+        dev->device.setPreset3DLut = hw_output_set_preset_3d_lut;
+        dev->device.getPreset3DLut = hw_output_get_preset_3d_lut;
+        dev->device.setWhiteBalance = hw_output_set_white_balance;
+        dev->device.set3DLutPath = hw_output_set_3d_lut_path;
+        dev->device.setSharpEnable = hw_output_set_sharp_enable;
+        dev->device.setSharpMode = hw_output_set_sharp_mode;
+        dev->device.getSharpMode = hw_output_get_sharp_mode;
+        dev->device.setSharpPeakingGain = hw_output_set_sharp_peaking_gain;
+        dev->device.getSharpPeakingGain = hw_output_get_sharp_peaking_gain;
+        dev->device.setAiPqEnable = hw_output_set_aipq_enable;
+        dev->device.getPqEnable = hw_output_get_pq_enable;
+        dev->device.getAcmEnable = hw_output_get_acm_enable;
+        dev->device.getDciEnable = hw_output_get_dci_enable;
+        dev->device.getSharpEnable = hw_output_get_sharp_enable;
         *device = &dev->device.common;
         status = 0;
     }

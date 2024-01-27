@@ -64,4 +64,25 @@ struct file_base_paramer_v1
     struct disp_info_v1 aux;
 };
 
+struct bcsh_cfg_type {
+    char* mode;
+    unsigned short brightness;
+    unsigned short contrast;
+    unsigned short saturation;
+    unsigned short hue;
+};
+
+struct white_balance_cfg_type {
+    char* mode;
+    unsigned short rgain;
+    unsigned short ggain;
+    unsigned short bgain;
+};
+
+enum pq_config_save_path {
+    PATH_AUTOPQ = 0,
+    PATH_BASEPARAMETER = 1,
+};
+
+
 #endif //ANDROID_HW_TYPES_H

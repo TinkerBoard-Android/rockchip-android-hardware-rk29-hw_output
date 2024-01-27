@@ -95,6 +95,12 @@ class DrmGamma {
  DrmGamma();
  ~DrmGamma();
  static int set_3x1d_gamma(int fd, unsigned crtc_id, uint32_t size, uint16_t* r, uint16_t* g, uint16_t* b);
- static int set_cubic_lut(int fd, unsigned crtc_id, uint32_t size, uint16_t* r, uint16_t* g, uint16_t* b);
+ static int set_cubic_lut(int fd, unsigned crtc_id, uint32_t src_size, uint32_t* dst_size, uint16_t* src_red,
+    uint16_t* src_green, uint16_t* src_blue, uint16_t* dst_red, uint16_t* dst_green, uint16_t* dst_blue);
+ static int gamma_color_temp_adjust(uint16_t* r, uint16_t* g, uint16_t* b, uint32_t rgain, uint32_t ggain,
+    uint32_t bgain);
+ static int convert_3d_lut_data(int src_size, int dst_size, uint16_t* src_red,
+    uint16_t* src_green, uint16_t* src_blue, uint16_t* dst_red, uint16_t* dst_green, uint16_t* dst_blue);
+ static int get_cubic_lut_size(int fd, unsigned crtc_id);
 };
 }
