@@ -150,7 +150,7 @@ int RkHwcProxyClient::set_hdcp_type(int dpy, int type) {
     int ret = 0;
     RkHwcProxyAidlRequest request;
     RkHwcProxyAidlResponse *response = new RkHwcProxyAidlResponse();
-    request.id = CMD_SET_HDCP_ENABLE;
+    request.id = CMD_SET_HDCP_TYPE;
     std::vector<uint8_t> data(2);//dpy
     data[0] = dpy;
     data[1] = type;

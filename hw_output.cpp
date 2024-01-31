@@ -2289,6 +2289,52 @@ static int hw_output_set_aipq_enable(struct hw_output_device* dev, bool aisd, bo
     return ret;
 }
 
+static int hw_output_set_hdcp_enable(struct hw_output_device* dev, int dpy, bool enable)
+{
+    int ret = 0;
+#ifdef USE_HWC_PROXY_SERVICE
+    ret  = mClient.set_hdcp_enable(dpy, enable);
+#else
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    ret = DrmHdcp::set_hdcp_enable(priv->drm_->fd(), dpy, enable);
+#endif
+    return ret;
+}
+
+static int hw_output_get_hdcp_enable_status(struct hw_output_device* dev, int dpy, int* status)
+{
+#ifdef USE_HWC_PROXY_SERVICE
+    *status = mClient.get_hdcp_enable_status(dpy);
+#else
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    *status = DrmHdcp::get_hdcp_enable_status(priv->drm_->fd(), dpy);
+#endif
+    return 0;
+}
+
+static int hw_output_set_hdcp_type(struct hw_output_device* dev, int dpy, int type)
+{
+    int ret = 0;
+#ifdef USE_HWC_PROXY_SERVICE
+    ret = mClient.set_hdcp_type(dpy, type);
+#else
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    ret = DrmHdcp::set_hdcp_type(priv->drm_->fd(), dpy, type);
+#endif
+    return ret;
+}
+
+static int hw_output_get_hdcp_encrypted_status(struct hw_output_device* dev, int dpy, int* status)
+{
+#ifdef USE_HWC_PROXY_SERVICE
+    *status = mClient.get_hdcp_encrypted_status(dpy);
+#else
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    *status = DrmHdcp::get_hdcp_encrypted_status(priv->drm_->fd(), dpy);
+#endif
+    return 0;
+}
+
 static int hw_output_device_open(const struct hw_module_t* module,
         const char* name, struct hw_device_t** device)
 {
@@ -2385,6 +2431,10 @@ static int hw_output_device_open(const struct hw_module_t* module,
         dev->device.getAcmEnable = hw_output_get_acm_enable;
         dev->device.getDciEnable = hw_output_get_dci_enable;
         dev->device.getSharpEnable = hw_output_get_sharp_enable;
+        dev->device.setHdcpEnable = hw_output_set_hdcp_enable;
+        dev->device.getHdcpEnableStatus = hw_output_get_hdcp_enable_status;
+        dev->device.setHdcpType = hw_output_set_hdcp_type;
+        dev->device.getHdcpEncryptedStatus = hw_output_get_hdcp_encrypted_status;
         *device = &dev->device.common;
         status = 0;
     }

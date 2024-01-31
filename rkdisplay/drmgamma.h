@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#ifndef ANDROID_DRM_GAMMA_H_
+#define ANDROID_DRM_GAMMA_H_
 
 #include <errno.h>
 #include <inttypes.h>
@@ -104,3 +106,5 @@ class DrmGamma {
  static int get_cubic_lut_size(int fd, unsigned crtc_id);
 };
 }
+
+#endif  // ANDROID_DRM_GAMMA_H_
