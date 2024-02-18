@@ -73,12 +73,6 @@ static uint32_t get_property_id(int fd, drmModeObjectProperties *props,
 	return id;
 }
 
-static int get_pow(int a) {
-	double b = 1./3;
-	int ret = (int)pow((double)a, b) + 1;
-	return ret;
-}
-
 int DrmGamma::get_cubic_lut_size(int fd, unsigned crtc_id) {
 	int cubic_lut_size = 0;
 	drmModeObjectProperties *props = drmModeObjectGetProperties(fd, crtc_id, DRM_MODE_OBJECT_CRTC);
@@ -168,42 +162,21 @@ int DrmGamma::set_3x1d_gamma(int fd, unsigned crtc_id, uint32_t size, uint16_t* 
 	return ret;
 }
 
-int DrmGamma::set_cubic_lut(int fd, unsigned crtc_id, uint32_t src_size, uint32_t* dst_size,
-	uint16_t* src_red, uint16_t* src_green, uint16_t* src_blue, uint16_t* dst_red, uint16_t* dst_green, uint16_t* dst_blue)
+int DrmGamma::set_cubic_lut(int fd, unsigned crtc_id, uint32_t size, uint16_t* r, uint16_t* g, uint16_t* b)
 {
 	unsigned blob_id = 0;
 	drmModeObjectProperties *props;
+	struct drm_color_lut cubic_lut[size];
 	int i, ret;
-	int cubic_lut_size = src_size;
+	for (i = 0; i < size; i++) {
+		cubic_lut[i].red = r[i];
+		cubic_lut[i].green = g[i];
+		cubic_lut[i].blue = b[i];
+	}
 	props = drmModeObjectGetProperties(fd, crtc_id, DRM_MODE_OBJECT_CRTC);
 	uint32_t property_id = get_property_id(fd, props, "CUBIC_LUT");
 	if(property_id == 0){
 		ALOGE("can't find CUBIC_LUT");
-		return -1;
-	}
-	for (int i = 0; i < props->count_props; i++) {
-		drmModePropertyPtr prop;
-		prop = drmModeGetProperty(fd, props->props[i]);
-		if (prop) {
-			if (strcmp(prop->name, "CUBIC_LUT_SIZE") == 0) {
-				cubic_lut_size = props->prop_values[i];
-			}
-			drmModeFreeProperty(prop);
-		}
-	}
-	*dst_size = cubic_lut_size;
-	struct drm_color_lut cubic_lut[cubic_lut_size];
-	if (cubic_lut_size <= src_size) {
-		convert_3d_lut_data(get_pow(src_size), get_pow(cubic_lut_size),
-			src_red, src_green, src_blue, dst_red, dst_green, dst_blue);
-	} else {
-		ALOGE("CUBIC_LUT SIZE ERROR");
-		return -1;
-	}
-	for (int i = 0; i < cubic_lut_size; i++) {
-		cubic_lut[i].red = dst_red[i];
-		cubic_lut[i].green = dst_green[i];
-		cubic_lut[i].blue = dst_blue[i];
 	}
 	drmModeCreatePropertyBlob(fd, cubic_lut, sizeof(cubic_lut), &blob_id);
 	ret = drmModeObjectSetProperty(fd, crtc_id, DRM_MODE_OBJECT_CRTC, property_id, blob_id);

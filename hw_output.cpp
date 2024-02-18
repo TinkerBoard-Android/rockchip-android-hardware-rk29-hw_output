@@ -40,6 +40,7 @@
 #include "rkdisplay/drmmode.h"
 #include "rkdisplay/drmconnector.h"
 #include "rkdisplay/drmgamma.h"
+#include "rkdisplay/drmhdcp.h"
 #include "rockchip/baseparameter.h"
 #include "rockchip/autopq.h"
 #include "j2s/j2s.h"
