@@ -93,13 +93,16 @@ int DrmGamma::get_cubic_lut_size(int fd, unsigned crtc_id) {
 int DrmGamma::convert_3d_lut_data(int src_size, int dst_size, uint16_t* src_red,
 	uint16_t* src_green, uint16_t* src_blue, uint16_t* dst_red, uint16_t* dst_green, uint16_t* dst_blue) {
 	if (src_size == dst_size) {
-		for (int i = 0; i < dst_size * dst_size * dst_size; i++) {
+		for (int i = 0; i < dst_size; i++) {
 			dst_red[i] = src_red[i];
 			dst_green[i] = src_green[i];
 			dst_blue[i] = src_blue[i];
 		}
 		return 0;
 	}
+
+	src_size = (int)pow((double)src_size, 1.0/3.0) + 1;
+	dst_size = (int)pow((double)dst_size, 1.0/3.0) + 1;
 
 	uint16_t pix;
 	int src_chl = 3;

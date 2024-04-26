@@ -63,6 +63,7 @@ using namespace android;
 #define PROPERTY_RKPQ_ENABLE "persist.vendor.tvinput.rkpq.enable"
 #define PROPERTY_RKPQ_TIMELINE "vendor.tvinput.rkpq.timeline"
 #define PROPERTY_TV_INPUT_HDMIIN "vendor.tvinput.rk.hdmiin"
+#define PROPERTY_BOARD_PLATFORM "ro.board.platform"
 #define PQ_SETTING_CONFIG_JSON_PATH "/vendor/etc/pq_setting_config.json"
 #define PQ_CONFIG_PATH "/data/vendor/rkalgo/pq_config.json"
 #define AIPQ_CONFIG_PATH "/data/vendor/rkalgo/aipq_config.json"
@@ -70,6 +71,7 @@ static int mHwcVersion = 0;
 static unsigned short mBaseparameterMajorVersion = 0;
 static unsigned short mBaseparameterMinorVersion = 0;
 std::map<int,DrmConnector*> mGlobalConns;
+rk_platform mRkPlatform;
 static int dbgLevel = 3;
 
 #ifdef USE_HWC_PROXY_SERVICE
@@ -541,6 +543,15 @@ static int hw_output_initialize(struct hw_output_device* dev, void* data)
     priv->mBaseParmeter->get_version(&mBaseparameterMajorVersion, &mBaseparameterMinorVersion);
     ALOGD("baseparameter version: %d %d", mBaseparameterMajorVersion, mBaseparameterMinorVersion);
 
+    char property[100];
+    property_get(PROPERTY_BOARD_PLATFORM, property, NULL);
+    if (strstr(property, "rk3588") != NULL) {
+        mRkPlatform = HW_OUTPUT_RK3588;
+    }   else if (strstr(property, "rk3576") != NULL) {
+        mRkPlatform = HW_OUTPUT_RK3576;
+    } else {
+        mRkPlatform = HW_OUTPUT_OTHERS;
+    }
     if (priv->drm_ == NULL) {
         priv->drm_ = new DrmResources();
         priv->drm_->Init();
@@ -588,7 +599,7 @@ static int hw_output_set_mode(struct hw_output_device* dev, int dpy, const char*
     hw_output_private_t* priv = (hw_output_private_t*)dev;
     DrmConnector* conn = getValidDrmConnector(priv, dpy);
     BaseParameter* mBaseParameter = priv->mBaseParmeter;
-    char property[PROPERTY_VALUE_MAX];
+    char property[PROPERTY_VALUE_MAX] = {0};
     std::string propertyStr;
 
     propertyStr = getPropertySuffix(priv, "persist.vendor.resolution.", dpy);
@@ -650,6 +661,7 @@ static int hw_output_set_gamma(struct hw_output_device* dev, int dpy, uint32_t s
         csc_info csc;
         mBaseParameter->get_csc_info(&csc);
         gamma_lut_data gamma;
+        gamma.size = size;
         for(int i = 0; i< size; i++){
            gamma.lred[i] = r[i];
            gamma.lgreen[i] = g[i];
@@ -1309,16 +1321,16 @@ static int hw_output_set_sw_bcsh(struct hw_output_device* dev, int dpy, int brig
 static int hw_output_set_sw_brightness(struct hw_output_device* dev, int dpy, int bright)
 {
     int ret = 0;
-    hw_output_private_t* priv = (hw_output_private_t*)dev;
-    BaseParameter* mBaseParameter = priv->mBaseParmeter;
-    csc_info cscInfo;
-    ret = mBaseParameter->get_csc_info(&cscInfo);
-    cscInfo.cscBrightness = bright;
-    ret = mBaseParameter->set_csc_info(&cscInfo);
     if (property_get_int32(PROPERTY_PQ_MODE, 0) || property_get_int32(PROPERTY_RKPQ_ENABLE, 0)) {
+        hw_output_private_t* priv = (hw_output_private_t*)dev;
+        BaseParameter* mBaseParameter = priv->mBaseParmeter;
+        csc_info cscInfo;
+        ret = mBaseParameter->get_csc_info(&cscInfo);
+        int cscBrightness = (float)bright / 100 * 511 + 1;
+        cscInfo.cscBrightness = cscBrightness > 511 ? 511 : cscBrightness;
+        ret = mBaseParameter->set_csc_info(&cscInfo);
         updatePQTimeline();
     } else {
-        bright = (float)bright / 511 * 100;
         hw_output_set_brightness(dev, 0, bright);
     }
     return ret;
@@ -1331,23 +1343,23 @@ static int hw_output_get_sw_brightness(struct hw_output_device* dev, int dpy, in
     BaseParameter* mBaseParameter = priv->mBaseParmeter;
     csc_info cscInfo;
     ret = mBaseParameter->get_csc_info(&cscInfo);
-    *bright = cscInfo.cscBrightness;
+    *bright = (float)cscInfo.cscBrightness / 511 * 100;
     return ret;
 }
 
 static int hw_output_set_sw_contrast(struct hw_output_device* dev, int dpy, int contrast)
 {
     int ret = 0;
-    hw_output_private_t* priv = (hw_output_private_t*)dev;
-    BaseParameter* mBaseParameter = priv->mBaseParmeter;
-    csc_info cscInfo;
-    ret = mBaseParameter->get_csc_info(&cscInfo);
-    cscInfo.cscContrast = contrast;
-    ret = mBaseParameter->set_csc_info(&cscInfo);
     if (property_get_int32(PROPERTY_PQ_MODE, 0) || property_get_int32(PROPERTY_RKPQ_ENABLE, 0)) {
+        hw_output_private_t* priv = (hw_output_private_t*)dev;
+        BaseParameter* mBaseParameter = priv->mBaseParmeter;
+        csc_info cscInfo;
+        ret = mBaseParameter->get_csc_info(&cscInfo);
+        int cscContrast = (float)contrast / 100 * 511 + 1;
+        cscInfo.cscContrast = cscContrast > 511 ? 511 : cscContrast;
+        ret = mBaseParameter->set_csc_info(&cscInfo);
         updatePQTimeline();
     } else {
-        contrast = (float)contrast / 511 * 100;
         hw_output_set_contrast(dev, 0, contrast);
     }
     return ret;
@@ -1360,23 +1372,23 @@ static int hw_output_get_sw_contrast(struct hw_output_device* dev, int dpy, int*
     BaseParameter* mBaseParameter = priv->mBaseParmeter;
     csc_info cscInfo;
     ret = mBaseParameter->get_csc_info(&cscInfo);
-    *contrast = cscInfo.cscContrast;
+    *contrast = (float)cscInfo.cscContrast / 511 * 100;
     return ret;
 }
 
 static int hw_output_set_sw_saturation(struct hw_output_device* dev, int dpy, int saturation)
 {
     int ret = 0;
-    hw_output_private_t* priv = (hw_output_private_t*)dev;
-    BaseParameter* mBaseParameter = priv->mBaseParmeter;
-    csc_info cscInfo;
-    ret = mBaseParameter->get_csc_info(&cscInfo);
-    cscInfo.cscSaturation = saturation;
-    ret = mBaseParameter->set_csc_info(&cscInfo);
     if (property_get_int32(PROPERTY_PQ_MODE, 0) || property_get_int32(PROPERTY_RKPQ_ENABLE, 0)) {
+        hw_output_private_t* priv = (hw_output_private_t*)dev;
+        BaseParameter* mBaseParameter = priv->mBaseParmeter;
+        csc_info cscInfo;
+        ret = mBaseParameter->get_csc_info(&cscInfo);
+        int cscSaturation = (float)saturation / 100 * 511 + 1;
+        cscInfo.cscSaturation = cscSaturation > 511 ? 511 : cscSaturation;
+        ret = mBaseParameter->set_csc_info(&cscInfo);
         updatePQTimeline();
     } else {
-        saturation = (float)saturation / 511 * 100;
         hw_output_set_sat(dev, 0, saturation);
     }
     return ret;
@@ -1389,23 +1401,23 @@ static int hw_output_get_sw_saturation(struct hw_output_device* dev, int dpy, in
     BaseParameter* mBaseParameter = priv->mBaseParmeter;
     csc_info cscInfo;
     ret = mBaseParameter->get_csc_info(&cscInfo);
-    *saturation = cscInfo.cscSaturation;
+    *saturation = (float)cscInfo.cscSaturation / 511 * 100;
     return ret;
 }
 
 static int hw_output_set_sw_hue(struct hw_output_device* dev, int dpy, int hue)
 {
     int ret = 0;
-    hw_output_private_t* priv = (hw_output_private_t*)dev;
-    BaseParameter* mBaseParameter = priv->mBaseParmeter;
-    csc_info cscInfo;
-    ret = mBaseParameter->get_csc_info(&cscInfo);
-    cscInfo.cscHue = hue;
-    ret = mBaseParameter->set_csc_info(&cscInfo);
     if (property_get_int32(PROPERTY_PQ_MODE, 0) || property_get_int32(PROPERTY_RKPQ_ENABLE, 0)) {
+        hw_output_private_t* priv = (hw_output_private_t*)dev;
+        BaseParameter* mBaseParameter = priv->mBaseParmeter;
+        csc_info cscInfo;
+        ret = mBaseParameter->get_csc_info(&cscInfo);
+        int cscHue = (float)hue / 100 * 511 + 1;
+        cscInfo.cscHue = cscHue > 511 ? 511 : cscHue;
+        ret = mBaseParameter->set_csc_info(&cscInfo);
         updatePQTimeline();
     } else {
-        hue = (float)hue / 511 * 100;
         hw_output_set_hue(dev, 0, hue);
     }
     return ret;
@@ -1418,7 +1430,7 @@ static int hw_output_get_sw_hue(struct hw_output_device* dev, int dpy, int* hue)
     BaseParameter* mBaseParameter = priv->mBaseParmeter;
     csc_info cscInfo;
     ret = mBaseParameter->get_csc_info(&cscInfo);
-    *hue = cscInfo.cscHue;
+    *hue = (float)cscInfo.cscHue / 511 * 100;
     return ret;
 }
 
@@ -1581,6 +1593,7 @@ static int hw_output_set_pq_enable(struct hw_output_device* dev, bool enable)
 {
     UN_USED(dev);
     int hdmiin = property_get_int32(PROPERTY_TV_INPUT_HDMIIN, 0);
+    if (mRkPlatform == HW_OUTPUT_RK3588) {
     if (enable) {
         if(hdmiin)
             property_set(PROPERTY_PQ_MODE, "0");
@@ -1591,6 +1604,16 @@ static int hw_output_set_pq_enable(struct hw_output_device* dev, bool enable)
        property_set(PROPERTY_PQ_MODE, "0");
        property_set(PROPERTY_RKPQ_ENABLE, "0");
     }
+    } else if (mRkPlatform == HW_OUTPUT_RK3576) {
+        if (enable) {
+            if(hdmiin)
+                property_set(PROPERTY_PQ_MODE, "2");
+            else
+                property_set(PROPERTY_PQ_MODE, "3");
+        } else {
+           property_set(PROPERTY_PQ_MODE, "0");
+        }
+    }
     return 0;
 }
 
@@ -1598,11 +1621,32 @@ static int hw_output_get_pq_enable(struct hw_output_device* dev)
 {
     UN_USED(dev);
     int ret = 0;
-    int hdmiin = property_get_int32(PROPERTY_TV_INPUT_HDMIIN, 0);
-    if (hdmiin) {
-        property_get_int32(PROPERTY_RKPQ_ENABLE, 0);
+    if (mRkPlatform == HW_OUTPUT_RK3588) {
+        int hdmiin = property_get_int32(PROPERTY_TV_INPUT_HDMIIN, 0);
+        if (hdmiin) {
+            ret = property_get_int32(PROPERTY_RKPQ_ENABLE, 0);
+        } else {
+            ret = property_get_int32(PROPERTY_PQ_MODE, 0);
+        }
+        return ret > 0 ? 1 : 0;
+    } else if (mRkPlatform == HW_OUTPUT_RK3576) {
+        ret = property_get_int32(PROPERTY_PQ_MODE, 0);
+        return ret == 2 || ret == 3;
+    }
+    return 0;
+}
+
+static int hw_output_get_csc_enable(struct hw_output_device* dev)
+{
+    int ret = 0;
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    csc_info cscInfo;
+    ret = mBaseParameter->get_csc_info(&cscInfo);
+    if (ret == 0) {
+        ret = cscInfo.cscEnable;
     } else {
-        property_get_int32(PROPERTY_PQ_MODE, 0);
+        ret = 0;
     }
     return ret;
 }
@@ -1679,7 +1723,8 @@ static int hw_output_set_bcsh_mode(struct hw_output_device* dev, int dpy, int in
         hue = info.bcsh[index].hue;
    }
 
-    int pq_enable = property_get_int32(PROPERTY_PQ_MODE, 0);
+    int pq_enable = property_get_int32(PROPERTY_PQ_MODE, 0) ||
+        property_get_int32(PROPERTY_RKPQ_ENABLE, 0);
     if (!pq_enable) {
         csc.cscBrightness = brightness;
         csc.cscContrast = contrast;
@@ -2336,6 +2381,29 @@ static int hw_output_get_hdcp_encrypted_status(struct hw_output_device* dev, int
     return 0;
 }
 
+static int hw_output_set_dvi_status(struct hw_output_device* dev, int dpy, int value)
+{
+    int ret = 0;
+#ifdef USE_HWC_PROXY_SERVICE
+    ret = mClient.set_dvi_status(dpy, value);
+#else
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    ret = DrmHdcp::set_dvi_status(priv->drm_->fd(), dpy, value);
+#endif
+    return ret;
+}
+
+static int hw_output_get_dvi_status(struct hw_output_device* dev, int dpy, int* value)
+{
+#ifdef USE_HWC_PROXY_SERVICE
+    *value = mClient.get_dvi_status(dpy);
+#else
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    *value = DrmHdcp::get_dvi_status(priv->drm_->fd(), dpy);
+#endif
+    return 0;
+}
+
 static int hw_output_device_open(const struct hw_module_t* module,
         const char* name, struct hw_device_t** device)
 {
@@ -2429,6 +2497,7 @@ static int hw_output_device_open(const struct hw_module_t* module,
         dev->device.getSharpPeakingGain = hw_output_get_sharp_peaking_gain;
         dev->device.setAiPqEnable = hw_output_set_aipq_enable;
         dev->device.getPqEnable = hw_output_get_pq_enable;
+        dev->device.getCscEnable = hw_output_get_csc_enable;
         dev->device.getAcmEnable = hw_output_get_acm_enable;
         dev->device.getDciEnable = hw_output_get_dci_enable;
         dev->device.getSharpEnable = hw_output_get_sharp_enable;
@@ -2436,6 +2505,8 @@ static int hw_output_device_open(const struct hw_module_t* module,
         dev->device.getHdcpEnableStatus = hw_output_get_hdcp_enable_status;
         dev->device.setHdcpType = hw_output_set_hdcp_type;
         dev->device.getHdcpEncryptedStatus = hw_output_get_hdcp_encrypted_status;
+        dev->device.setDviStatus = hw_output_set_dvi_status;
+        dev->device.getDviStatus = hw_output_get_dvi_status;
         *device = &dev->device.common;
         status = 0;
     }

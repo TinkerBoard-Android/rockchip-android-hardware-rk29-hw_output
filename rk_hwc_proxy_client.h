@@ -64,6 +64,8 @@ namespace aidl::rockchip::hwc::proxy::aidl {
         int get_hdcp_enable_status(int dpy);
         int set_hdcp_type(int dpy, int type);
         int get_hdcp_encrypted_status(int dpy);
+        int set_dvi_status(int dpy, int value);
+        int get_dvi_status(int dpy);
     private:
         std::shared_ptr<IRkHwcProxyAidl> client;
         void run(const RkHwcProxyAidlRequest& req, RkHwcProxyAidlResponse* resp);

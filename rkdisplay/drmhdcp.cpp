@@ -170,5 +170,34 @@ int DrmHdcp::get_hdcp_encrypted_status(int fd, int dpy) {
     return prop_value;
 }
 
+int DrmHdcp::set_dvi_status(int fd, int dpy, int value) {
+    int ret = 0;
+    drmModeConnectorPtr connector = NULL;
+    drmModeObjectPropertiesPtr props = NULL;
+    connector = get_connector(fd, dpy);
+    props = drmModeObjectGetProperties(fd, connector->connector_id, DRM_MODE_OBJECT_CONNECTOR);
+    int prop_id = get_property_id(fd, props, "output_hdmi_dvi");
+    ret = drmModeObjectSetProperty(fd, connector->connector_id, DRM_MODE_OBJECT_CONNECTOR,
+        prop_id, value);
+    if(connector)
+        drmModeFreeConnector(connector);
+    if(props)
+        drmModeFreeObjectProperties(props);
+    return ret;
 }
 
+int DrmHdcp::get_dvi_status(int fd, int dpy) {
+    drmModeConnectorPtr connector = NULL;
+    drmModeObjectPropertiesPtr props = NULL;
+    connector = get_connector(fd, dpy);
+    props = drmModeObjectGetProperties(fd, connector->connector_id, DRM_MODE_OBJECT_CONNECTOR);
+    int index = get_property_index(fd, props, "output_hdmi_dvi");
+    uint64_t prop_value = props->prop_values[index];
+    if(connector)
+        drmModeFreeConnector(connector);
+    if(props)
+        drmModeFreeObjectProperties(props);
+    return prop_value;
+}
+
+}

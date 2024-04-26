@@ -36,6 +36,8 @@ class DrmHdcp {
  static int get_hdcp_enable_status(int fd, int dpy);
  static int set_hdcp_type(int fd, int dpy, int type);
  static int get_hdcp_encrypted_status(int fd, int dpy);
+ static int set_dvi_status(int fd, int dpy, int value);
+ static int get_dvi_status(int fd, int dpy);
  private:
  static drmModeConnectorPtr get_connector(int fd, int dpy);
  static int get_property_id(int fd, drmModeObjectProperties *props, const char *name);

@@ -84,5 +84,10 @@ enum pq_config_save_path {
     PATH_BASEPARAMETER = 1,
 };
 
+enum rk_platform {
+    HW_OUTPUT_RK3588 = 0,
+    HW_OUTPUT_RK3576 = 1,
+    HW_OUTPUT_OTHERS,
+};
 
 #endif //ANDROID_HW_TYPES_H

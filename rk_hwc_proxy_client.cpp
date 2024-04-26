@@ -181,5 +181,39 @@ int RkHwcProxyClient::get_hdcp_encrypted_status(int dpy) {
     return ret;
 }
 
+int RkHwcProxyClient::set_dvi_status(int dpy, int value) {
+    int ret = 0;
+    RkHwcProxyAidlRequest request;
+    RkHwcProxyAidlResponse *response = new RkHwcProxyAidlResponse();
+    request.id = CMD_SET_DVI_STATUS;
+    std::vector<uint8_t> data(2);//dpy
+    data[0] = dpy;
+    data[1] = value;
+    request.data = data;
+    run(request, response);
+    if (response != nullptr && !response->value.empty() && response->id == request.id) {
+        ret = response->value[0];
+    } else {
+        ret = -1;
+    }
+    return ret;
 }
 
+int RkHwcProxyClient::get_dvi_status(int dpy) {
+    int ret = 0;
+    RkHwcProxyAidlRequest request;
+    RkHwcProxyAidlResponse *response = new RkHwcProxyAidlResponse();
+    request.id = CMD_GET_DVI_STATUS;
+    std::vector<uint8_t> data(1);//dpy
+    data[0] = dpy;
+    request.data = data;
+    run(request, response);
+    if (response != nullptr && !response->value.empty() && response->id == request.id) {
+        ret = response->value[0];
+    } else {
+        ret = -1;
+    }
+    return ret;
+}
+
+}

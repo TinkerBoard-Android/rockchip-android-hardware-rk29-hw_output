@@ -532,6 +532,8 @@ typedef struct hw_output_device {
 
 	int (*getPqEnable)(struct hw_output_device* dev);
 
+	int (*getCscEnable)(struct hw_output_device* dev);
+
 	int (*getAcmEnable)(struct hw_output_device* dev);
 
 	int (*getDciEnable)(struct hw_output_device* dev);
@@ -549,6 +551,12 @@ typedef struct hw_output_device {
 
 	int (*getHdcpEncryptedStatus)(struct hw_output_device* dev,
 		int dpy, int* status);
+
+	int (*setDviStatus)(struct hw_output_device* dev,
+		int dpy, int value);
+
+	int (*getDviStatus)(struct hw_output_device* dev,
+		int dpy, int* value);
 
 } hw_output_device_t;
 /** convenience API for opening and closing a supported device */
