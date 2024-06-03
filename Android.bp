@@ -69,6 +69,7 @@ cc_library_shared {
     cflags: [
         "-Wall",
         "-Werror",
+        "-Wno-sign-compare",
         "-Wno-pointer-arith",
         "-Wno-unused-variable",
         "-Wno-unused-parameter",
