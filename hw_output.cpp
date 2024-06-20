@@ -1436,6 +1436,7 @@ static int hw_output_get_sw_hue(struct hw_output_device* dev, int dpy, int* hue)
 
 static int hw_output_set_white_balance(struct hw_output_device* dev, int dpy, int rgain, int ggain, int bgain)
 {
+    int ret = 0;
     hw_output_private_t* priv = (hw_output_private_t*)dev;
     BaseParameter* mBaseParameter = priv->mBaseParmeter;
     DrmConnector* mConnector = getValidDrmConnector(priv, dpy);
@@ -1448,7 +1449,11 @@ static int hw_output_set_white_balance(struct hw_output_device* dev, int dpy, in
     crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
     csc_info csc;
     DrmGamma::gamma_color_temp_adjust(gamma.lred, gamma.lgreen, gamma.lblue, rgain, ggain, bgain);
-    int ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, 1024, gamma.lred, gamma.lgreen, gamma.lblue);
+#ifdef USE_HWC_PROXY_SERVICE
+    ret = mClient.setGamma(dpy, 1024, gamma.lred, gamma.lgreen, gamma.lblue);
+#else
+    ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, 1024, gamma.lred, gamma.lgreen, gamma.lblue);
+#endif
     if (ret == 0) {
         csc_info cscInfo;
         mBaseParameter->get_csc_info(&cscInfo);
@@ -1758,9 +1763,9 @@ static int hw_output_set_white_balance_mode(struct hw_output_device* dev, int dp
     BaseParameter* mBaseParameter = priv->mBaseParmeter;
     DrmConnector* mConnector = getValidDrmConnector(priv, dpy);
     white_balance_data wb_data;
-    pq_factory_info info;
     gamma_lut_data gamma;
     AutoPQ::get_auto_white_balance(index, &wb_data);
+    pq_factory_info info;
     mBaseParameter->get_pq_factory_info(&info);
     mBaseParameter->get_pq_tuning_gamma(&gamma);
     unsigned int rgain, ggain, bgain;
@@ -1778,21 +1783,11 @@ static int hw_output_set_white_balance_mode(struct hw_output_device* dev, int dp
         bgain = white_balance_mode[index].bgain;
     }
 
-    int crtc_id = 0;
-    if (mConnector)
-        crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
-    csc_info csc;
-    mBaseParameter->get_csc_info(&csc);
-    csc.cscRGain = rgain;
-    csc.cscGGain = ggain;
-    csc.cscBGain = bgain;
-    mBaseParameter->set_csc_info(&csc);
-    DrmGamma::gamma_color_temp_adjust(gamma.lred, gamma.lgreen, gamma.lblue, rgain, ggain, bgain);
-    int ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, 1024, gamma.lred, gamma.lgreen, gamma.lblue);
-    gamma.size = 1024;
-    mBaseParameter->set_gamma_lut_data(mConnector->get_type(), mConnector->connector_id(), &gamma);
-    info.cur_white_balance_index = index;
-    mBaseParameter->set_pq_factory_info(&info);
+    int ret = hw_output_set_white_balance(dev, dpy, rgain, ggain, bgain);
+    if (ret == 0) {
+        info.cur_white_balance_index = index;
+        mBaseParameter->set_pq_factory_info(&info);
+    }
     return ret;
 }
 
@@ -1970,14 +1965,14 @@ static int hw_output_set_gamma_mode(struct hw_output_device* dev, int dpy, int i
     int crtc_id = 0;
     if (mConnector)
         crtc_id = priv->drm_->GetCrtcFromConnector(mConnector)->id();
-    mBaseParameter->set_pq_tuning_gamma(&gamma);
     DrmGamma::gamma_color_temp_adjust(gamma.lred, gamma.lgreen, gamma.lblue, csc.cscRGain, csc.cscGGain, csc.cscBGain);
-    int ret = DrmGamma::set_3x1d_gamma(priv->drm_->fd(), crtc_id, 1024, gamma.lred, gamma.lgreen, gamma.lblue);
-    mBaseParameter->set_gamma_lut_data(mConnector->get_type(), mConnector->connector_id(), &gamma);
-    pq_factory_info info;
-    mBaseParameter->get_pq_factory_info(&info);
-    info.cur_gamma_index = index;
-    mBaseParameter->set_pq_factory_info(&info);
+    int ret = hw_output_set_gamma(dev, dpy, 1024, gamma.lred, gamma.lgreen, gamma.lblue);
+    if (ret == 0) {
+        pq_factory_info info;
+        mBaseParameter->get_pq_factory_info(&info);
+        info.cur_gamma_index = index;
+        mBaseParameter->set_pq_factory_info(&info);
+    }
     free(config);
     return 0;
 }
