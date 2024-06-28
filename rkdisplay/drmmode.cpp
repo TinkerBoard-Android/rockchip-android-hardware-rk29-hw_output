@@ -48,6 +48,8 @@ DrmMode::DrmMode(drmModeModeInfoPtr m)
 
 DrmMode::~DrmMode()
 {
+  if (!blob_id_)
+    return;
   if (blob_id_ && fd_) {
     struct drm_mode_destroy_blob destroy_blob;
     memset(&destroy_blob, 0, sizeof(destroy_blob));
