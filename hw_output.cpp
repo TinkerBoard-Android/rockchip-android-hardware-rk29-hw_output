@@ -53,6 +53,7 @@ using ::aidl::rockchip::hwc::proxy::aidl::RkHwcProxyClient;
 #endif
 
 using namespace android;
+using namespace rockchip_pq;
 
 #define LOG_LEVEL_ERROR 0
 #define LOG_LEVEL_WARN 1

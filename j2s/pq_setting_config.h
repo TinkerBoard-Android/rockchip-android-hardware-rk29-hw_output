@@ -1,5 +1,9 @@
 #define HIGH_QUALITY "HIGH_QUALITY_MODE"
 #define LOW_LATENCY "LOW_LATENCY_MODE"
+#ifdef __cplusplus
+extern "C" {
+namespace rockchip_pq {
+#endif
 
 typedef struct {
     char* name;
@@ -105,3 +109,8 @@ typedef struct {
 typedef struct {
     pq_tuning_param pq_tuning_param;
 } pq_setting_config;
+
+#ifdef __cplusplus
+}
+}
+#endif

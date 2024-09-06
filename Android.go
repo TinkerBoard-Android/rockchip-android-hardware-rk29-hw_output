@@ -22,19 +22,23 @@ import (
 
 func init() {
     // resister a module "hw_output_defaults"
-    fmt.Println("hw_output_defaults want to conditional Compile")
     android.RegisterModuleType("cc_hw_output", HwOutputDefaultsFactory)
 }
 
 func HwOutputDefaultsFactory() (android.Module) {
-    fmt.Println("hw_output_defaults HwOutputDefaultsFactory")
     module := cc.DefaultsFactory()
     android.AddLoadHook(module, HwOutputDefaults)
     return module
 }
 
 func HwOutputDefaults(ctx android.LoadHookContext) {
-    fmt.Println("hw_output_defaults HwOutputDefaults")
+    var use_hwc_proxy string
+    use_hwc_proxy = ctx.Config().Getenv("BOARD_USES_HWC_PROXY_SERVICE")
+    if (use_hwc_proxy == "") {
+        use_hwc_proxy = ctx.Config().VendorConfig("graphic_rockchip").String("use_hwc_proxy_service")
+    }
+    fmt.Println("hw_output_defaults BOARD_USES_HWC_PROXY_SERVICE: " + use_hwc_proxy)
+
     type props struct {
         Srcs []string
         Cflags []string
@@ -42,30 +46,25 @@ func HwOutputDefaults(ctx android.LoadHookContext) {
         Include_dirs []string
     }
     p := &props{}
-    p.Cflags = getCflags(ctx)
-    p.Shared_libs = getSharedLibs(ctx)
-    p.Srcs = getSrcs(ctx)
-    p.Include_dirs = getIncludeDirs(ctx)
+    p.Cflags = getCflags(ctx, use_hwc_proxy)
+    p.Shared_libs = getSharedLibs(ctx, use_hwc_proxy)
+    p.Srcs = getSrcs(ctx, use_hwc_proxy)
+    p.Include_dirs = getIncludeDirs(ctx, use_hwc_proxy)
     ctx.AppendProperties(p)
 }
 
-func getCflags(ctx android.BaseContext) ([]string) {
-    fmt.Println("hw_output_defaults getCflags")
+func getCflags(ctx android.BaseContext, use_hwc_proxy string) ([]string) {
     var cppflags []string
-    ret := ctx.AConfig().Getenv("BOARD_USES_HWC_PROXY_SERVICE")
-    fmt.Println("BOARD_USES_HWC_PROXY_SERVICE ret:",ret)
-    if (ctx.AConfig().IsEnvTrue("BOARD_USES_HWC_PROXY_SERVICE")) {
+    if (use_hwc_proxy == "true") {
         cppflags = append(cppflags,"-DUSE_HWC_PROXY_SERVICE")
-        fmt.Println("hw_output_defaults add DUSE_HWC_PROXY_SERVICE")
     }
     return cppflags
 }
 
-func getSharedLibs(ctx android.BaseContext) ([]string) {
-    fmt.Println("hw_output_defaults getSharedLibs")
+func getSharedLibs(ctx android.BaseContext, use_hwc_proxy string) ([]string) {
     var libs []string
 
-    if (ctx.AConfig().IsEnvTrue("BOARD_USES_HWC_PROXY_SERVICE")) {
+    if (use_hwc_proxy == "true") {
         libs = append(libs, "libbase")
         libs = append(libs, "libbinder_ndk")
         libs = append(libs, "rockchip.hwc.proxy.aidl-V1-ndk")
@@ -74,19 +73,19 @@ func getSharedLibs(ctx android.BaseContext) ([]string) {
     return libs
 }
 
-func getSrcs(ctx android.BaseContext) ([]string) {
+func getSrcs(ctx android.BaseContext, use_hwc_proxy string) ([]string) {
     var src []string
 
-    if (ctx.AConfig().IsEnvTrue("BOARD_USES_HWC_PROXY_SERVICE")) {
+    if (use_hwc_proxy == "true") {
         src = append(src, "rk_hwc_proxy_client.cpp")
     }
     return src
 }
 
-func getIncludeDirs(ctx android.BaseContext) ([]string) {
+func getIncludeDirs(ctx android.BaseContext, use_hwc_proxy string) ([]string) {
     var dirs []string
 
-    if (ctx.AConfig().IsEnvTrue("BOARD_USES_HWC_PROXY_SERVICE")) {
+    if (use_hwc_proxy == "true") {
         dirs = append(dirs, "hardware/rockchip/hwc_proxy_service/rockchip/hwc/proxy/drm_api")
     }
     return dirs
