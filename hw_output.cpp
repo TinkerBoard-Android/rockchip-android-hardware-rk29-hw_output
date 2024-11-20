@@ -587,9 +587,14 @@ static int hw_output_initialize(struct hw_output_device* dev, void* data)
         }
         ALOGD("primary: %p extend: %p ", priv->primary, priv->extend);
     }
-    int ret = remove(PQ_CONFIG_PATH);
-    ALOGD("remove %s ret %d", PQ_CONFIG_PATH, ret);
-
+    memset(property, 0, 100);
+    property_get("ro.build.version.sdk", property, NULL);
+    if (mRkPlatform == HW_OUTPUT_RK3576 && strcmp(property, "28") != 0) {
+        if (access(PQ_CONFIG_PATH, F_OK) == 0) {
+            int ret = remove(PQ_CONFIG_PATH);
+            ALOGD("remove %s ret %d", PQ_CONFIG_PATH, ret);
+        }
+    }
     return 0;
 }
 
