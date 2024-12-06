@@ -112,6 +112,7 @@ const DrmMode &DrmConnector::best_mode() const {
 }
 
 int DrmConnector::UpdateModes() {
+  std::unique_lock<std::recursive_mutex> lock(mMutex);
   int fd = drm_->fd();
   int ret;
 
@@ -162,6 +163,7 @@ int DrmConnector::UpdateModes() {
       ALOGW("UpdateModes Could not get hdmi_output_format property\n");
     }
   }
+  drmModeFreeConnector(c);
   return 0;
 }
 

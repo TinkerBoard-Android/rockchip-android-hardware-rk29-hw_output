@@ -24,6 +24,7 @@
 #include <stdint.h>
 #include <vector>
 #include <xf86drmMode.h>
+#include <mutex>
 
 namespace android {
 
@@ -120,6 +121,7 @@ class DrmConnector {
   uint32_t possible_displays_;
 
   drmModeConnectorPtr connector_;
+  mutable std::recursive_mutex mMutex;
 };
 }
 

@@ -46,20 +46,6 @@ DrmMode::DrmMode(drmModeModeInfoPtr m)
       interlaced_ = !!(flags_ & DRM_MODE_FLAG_INTERLACE);
 }
 
-DrmMode::~DrmMode()
-{
-  if (!blob_id_)
-    return;
-  if (blob_id_ && fd_) {
-    struct drm_mode_destroy_blob destroy_blob;
-    memset(&destroy_blob, 0, sizeof(destroy_blob));
-    destroy_blob.blob_id = (__u32)blob_id_;
-    int ret = drmIoctl(fd_, DRM_IOCTL_MODE_DESTROYPROPBLOB, &destroy_blob);
-    if (ret)
-      ALOGE("Failed to destroy mode property blob %d, ret=%d", blob_id_, ret);
-  }
-}
-
 bool DrmMode::operator==(const drmModeModeInfo &m) const {
   return clock_ == m.clock && h_display_ == m.hdisplay &&
          h_sync_start_ == m.hsync_start && h_sync_end_ == m.hsync_end &&
