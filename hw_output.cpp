@@ -379,6 +379,22 @@ static void updateConnectors(hw_output_private_t *priv){
     }
 }
 
+static int updateScreenInfo(struct hw_output_device *dev) {
+    hw_output_private_t* priv = (hw_output_private_t*)dev;
+    BaseParameter* mBaseParameter = priv->mBaseParmeter;
+    struct disp_info info;
+    for (auto &conn : priv->drm_->connectors()) {
+        mBaseParameter->get_disp_info(conn->get_type(), conn->connector_id(), &info);
+        int slot = findSuitableInfoSlot(&info, conn->get_type(), conn->connector_id());
+        if (info.screen_info[slot].type == 0 && info.screen_info[slot].id == 0) {
+            info.screen_info[slot].type = conn->get_type();
+            info.screen_info[slot].id = conn->connector_id();
+        }
+        mBaseParameter->set_disp_info(conn->get_type(), conn->connector_id(), &info);
+    }
+    return 0;
+}
+
 static int hw_output_update_disp_header(struct hw_output_device *dev)
 {
     bool found = false;
@@ -516,6 +532,7 @@ static void hw_output_hotplug_update(struct hw_output_device* dev){
 
     updateConnectors(priv);
     hw_output_update_disp_header(dev);
+    updateScreenInfo(dev);
 }
 
 static int hw_output_init_baseparameter(BaseParameter** mBaseParmeter)
@@ -878,7 +895,7 @@ static int hw_output_set_screen_scale(struct hw_output_device* dev, int dpy, int
         overscan.topscale = top;
         overscan.rightscale = right;
         overscan.bottomscale = bottom;
-        mBaseParameter->set_overscan_info(conn->get_type(), conn->id(), &overscan);
+        int ret = mBaseParameter->set_overscan_info(conn->get_type(), conn->connector_id(), &overscan);
     }
 
     return 0;
