@@ -528,9 +528,12 @@ typedef struct hw_output_device {
 		int dpy, int value);
 
 	int (*setAiPqEnable)(struct hw_output_device* dev,
-		bool aisd, bool aisr);
+		bool aisd, bool aisr, bool aimemc, bool aidc);
 
 	int (*getPqEnable)(struct hw_output_device* dev);
+
+	int (*getAiPqEnable)(struct hw_output_device* dev,
+		bool* aisd, bool* aisr, bool* aimemc, bool* aidc);
 
 	int (*getCscEnable)(struct hw_output_device* dev);
 

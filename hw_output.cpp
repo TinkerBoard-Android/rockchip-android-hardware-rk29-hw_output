@@ -65,6 +65,11 @@ using namespace rockchip_pq;
 #define PROPERTY_RKPQ_TIMELINE "vendor.tvinput.rkpq.timeline"
 #define PROPERTY_TV_INPUT_HDMIIN "vendor.tvinput.rk.hdmiin"
 #define PROPERTY_BOARD_PLATFORM "ro.board.platform"
+#define PROPERTY_AIPQ_SD "persist.vendor.rkpq.hwpq_aisd_enable"
+#define PROPERTY_AIPQ_DC "persist.vendor.rkpq.dc.enable"
+#define PROPERTY_AIPQ_MEMC "persist.vendor.rkpq.memc.enable"
+#define PROPERTY_AIPQ_SR "persist.vendor.rkpq.sr.enable"
+#define PROPERTY_AIPQ_XPP_ENABLE "vendor.xpp.enable"
 #define PQ_SETTING_CONFIG_JSON_PATH "/vendor/etc/pq_setting_config.json"
 #define PQ_CONFIG_PATH "/data/vendor/rkalgo/pq_config.json"
 #define AIPQ_CONFIG_PATH "/data/vendor/rkalgo/aipq_config.json"
@@ -2308,32 +2313,52 @@ static int hw_output_get_sharp_peaking_gain(struct hw_output_device* dev, int dp
     return 0;
 }
 
-static int hw_output_set_aipq_enable(struct hw_output_device* dev, bool aisd, bool aisr)
+static int hw_output_set_aipq_enable(struct hw_output_device* dev, bool aisd, bool aisr, bool aimemc, bool aidc)
 {
     int ret = 0;
-    bool enable = aisd || aisr;
-    hw_output_private_t* priv = (hw_output_private_t*)dev;
-    BaseParameter* mBaseParameter = priv->mBaseParmeter;
-    acm_info acmInfo;
-    ret = mBaseParameter->get_acm_info(&acmInfo);
-    acmInfo.acmEnable = enable;
-    ret = mBaseParameter->set_acm_info(&acmInfo);
-    dci_info dciInfo;
-    ret = mBaseParameter->get_dci_info(&dciInfo);
-    dciInfo.dciEnable = enable;
-    ret = mBaseParameter->set_dci_info(&dciInfo);
-    pq_sharp_info sharpInfo;
-    ret = mBaseParameter->get_pq_sharp_info(&sharpInfo);
-    sharpInfo.sharpEnable = enable;
-    ret = mBaseParameter->set_pq_sharp_info(&sharpInfo);
-    aipq_info aipq;
-    ret = mBaseParameter->get_aipq_info(&aipq);
-    aipq.aiSDEnable = aisd;
-    aipq.aiSREnable = aisr;
-    ret = mBaseParameter->set_aipq_info(&aipq);
-    updatePQTimeline();
-    ret = hw_output_set_pq_enable(dev, enable);
+    bool enable = false;
+    if (mRkPlatform == HW_OUTPUT_RK3588) {
+        enable = aisd || aisr;
+        hw_output_private_t* priv = (hw_output_private_t*)dev;
+        BaseParameter* mBaseParameter = priv->mBaseParmeter;
+        acm_info acmInfo;
+        ret = mBaseParameter->get_acm_info(&acmInfo);
+        acmInfo.acmEnable = enable;
+        ret = mBaseParameter->set_acm_info(&acmInfo);
+        dci_info dciInfo;
+        ret = mBaseParameter->get_dci_info(&dciInfo);
+        dciInfo.dciEnable = enable;
+        ret = mBaseParameter->set_dci_info(&dciInfo);
+        pq_sharp_info sharpInfo;
+        ret = mBaseParameter->get_pq_sharp_info(&sharpInfo);
+        sharpInfo.sharpEnable = enable;
+        ret = mBaseParameter->set_pq_sharp_info(&sharpInfo);
+        aipq_info aipq;
+        ret = mBaseParameter->get_aipq_info(&aipq);
+        aipq.aiSDEnable = aisd;
+        aipq.aiSREnable = aisr;
+        ret = mBaseParameter->set_aipq_info(&aipq);
+        updatePQTimeline();
+        ret = hw_output_set_pq_enable(dev, enable);
+    } else if (mRkPlatform == HW_OUTPUT_RK3576) {
+        enable = aisd || aisr || aimemc || aidc;
+        property_set(PROPERTY_AIPQ_SD, aisd ? "-1": "0");
+        property_set(PROPERTY_AIPQ_SR, aisr ? "-1": "0");
+        property_set(PROPERTY_AIPQ_MEMC, aimemc ? "-1": "0");
+        property_set(PROPERTY_AIPQ_DC, aidc ? "-1": "0");
+        property_set(PROPERTY_RKPQ_ENABLE, enable ? "1": "0");
+        property_set(PROPERTY_AIPQ_XPP_ENABLE, enable ? "1": "0");
+    }
     return ret;
+}
+
+static int hw_output_get_aipq_enable(struct hw_output_device* dev, bool* aisd, bool* aisr, bool* aimemc, bool* aidc)
+{
+    *aisd = property_get_int32(PROPERTY_AIPQ_SD, 0) == -1;
+    *aisr = property_get_int32(PROPERTY_AIPQ_SR, 0) == -1;
+    *aimemc = property_get_int32(PROPERTY_AIPQ_MEMC, 0) == -1;
+    *aidc = property_get_int32(PROPERTY_AIPQ_DC, 0) == -1;
+    return 0;
 }
 
 static int hw_output_set_hdcp_enable(struct hw_output_device* dev, int dpy, bool enable)
@@ -2497,6 +2522,7 @@ static int hw_output_device_open(const struct hw_module_t* module,
         dev->device.setSharpPeakingGain = hw_output_set_sharp_peaking_gain;
         dev->device.getSharpPeakingGain = hw_output_get_sharp_peaking_gain;
         dev->device.setAiPqEnable = hw_output_set_aipq_enable;
+        dev->device.getAiPqEnable = hw_output_get_aipq_enable;
         dev->device.getPqEnable = hw_output_get_pq_enable;
         dev->device.getCscEnable = hw_output_get_csc_enable;
         dev->device.getAcmEnable = hw_output_get_acm_enable;
